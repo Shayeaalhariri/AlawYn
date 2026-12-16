@@ -1,25 +1,41 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowUpDown,
   Building2,
+  Bus,
+  Check,
   CheckCircle2,
   Compass,
+  Copy,
   Crosshair,
   Download,
+  ExternalLink,
   HardDrive,
   Landmark,
   Loader2,
   MapPin,
+  MessageCircle,
   Navigation,
+  Phone,
   Plus,
   Radio,
   Route,
   Search,
   Sparkles,
+  Star,
   WifiOff,
   X,
 } from 'lucide-react';
+import { signInWithPopup } from 'firebase/auth';
 import type { OfflineMapPackMeta } from '../lib/offlineDb';
+import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
+import {
+  auth,
+  formatFirebaseAuthErrorAr,
+  formatFirestoreErrorMessageAr,
+  googleProvider,
+} from '../lib/firebase';
 import { useDeviceLocation } from '../hooks/useDeviceLocation';
 import {
   DEFAULT_ADEN_AREAS_CATALOG,
@@ -28,20 +44,36 @@ import {
   haversineDistanceKm,
   seedDefaultAdenAreas,
 } from '../services/areaLocationService';
-import type {
-  AdenArea,
-  AreaPlace,
-  AreaPlaceCategory,
-  LatLngPoint,
-  UserProfile,
+import {
+  formatRelativeAgeArabic,
+  rankDriversForPassenger,
+  subscribeSharedDriverLocations,
+} from '../services/busLocationService';
+import { fetchDrivers } from '../services/driverService';
+import { resolveOfficialFare } from '../services/pricingService';
+import {
+  type AdenArea,
+  AREA_PLACE_CATEGORY_LABELS,
+  type AreaPlace,
+  type AreaPlaceCategory,
+  DRIVER_AVAILABILITY_LABELS,
+  type DriverLocationRecord,
+  type DriverRecord,
+  type LatLngPoint,
+  type PricingRule,
+  type RankedDriverMatch,
+  type UserProfile,
+  VEHICLE_TYPE_LABELS,
 } from '../types';
-import { AREA_PLACE_CATEGORY_LABELS } from '../types';
 import { AdenInteractiveMap } from './AdenInteractiveMap';
+import { DriverDetailsModal } from './DriverDetailsModal';
 
 interface AdenHomeMapViewProps {
   profile: UserProfile;
+  myDriverRecord?: DriverRecord | null;
   areas: AdenArea[];
   areaPlaces: AreaPlace[];
+  pricingRules?: PricingRule[];
   isOnline: boolean;
   loadingAreas: boolean;
   offlinePackMeta?: OfflineMapPackMeta | null;
@@ -50,12 +82,18 @@ interface AdenHomeMapViewProps {
   onDownloadOfflinePack?: () => void;
   onManageAreas?: (initialAreaId?: string) => void;
   onAreasSeeded?: (areas: AdenArea[]) => void;
+  onOpenBusMap?: () => void;
+  onOpenTripsCenter?: () => void;
+  onOpenInternalChat?: (driver: DriverRecord) => Promise<void> | void;
+  onScheduleWithDriver?: (driver: DriverRecord) => void;
 }
 
 export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   profile,
+  myDriverRecord,
   areas,
   areaPlaces,
+  pricingRules = [],
   isOnline,
   loadingAreas,
   offlinePackMeta,
@@ -64,6 +102,10 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   onDownloadOfflinePack,
   onManageAreas,
   onAreasSeeded,
+  onOpenBusMap,
+  onOpenTripsCenter,
+  onOpenInternalChat,
+  onScheduleWithDriver,
 }) => {
   const isUsingBaselineFallback = !loadingAreas && areas.length === 0;
   const activeAreas = useMemo<AdenArea[]>(() => {
@@ -78,7 +120,85 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   }, [areas]);
 
   const { location, locateNow, toggleDriverSharing, setManualCoordinates } =
-    useDeviceLocation(profile, activeAreas);
+    useDeviceLocation(profile, activeAreas, myDriverRecord);
+
+  const [drivers, setDrivers] = useState<DriverRecord[]>([]);
+  const [driverLocations, setDriverLocations] = useState<DriverLocationRecord[]>([]);
+  const [loadingDrivers, setLoadingDrivers] = useState(true);
+  const [driverSyncWarning, setDriverSyncWarning] = useState<string | null>(null);
+  const [driverFilterMode, setDriverFilterMode] = useState<'all' | 'available' | 'route'>('all');
+  const [focusedDriverId, setFocusedDriverId] = useState<string | null>(null);
+  const [selectedDriverMatch, setSelectedDriverMatch] = useState<RankedDriverMatch | null>(null);
+  const [signingInGoogle, setSigningInGoogle] = useState(false);
+  const [authUnauthorizedDomain, setAuthUnauthorizedDomain] = useState<string | null>(null);
+  const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const isFirebaseAuthenticated = Boolean(auth.currentUser);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoadingDrivers(true);
+    setDriverSyncWarning(null);
+    fetchDrivers(false)
+      .then((list) => {
+        if (mounted) setDrivers(list);
+      })
+      .catch((err) => {
+        if (mounted) {
+          setDriverSyncWarning(
+            formatFirestoreErrorMessageAr(err, 'تعذر تحميل قائمة السائقين من الخادم حالياً.')
+          );
+        }
+      })
+      .finally(() => {
+        if (mounted) setLoadingDrivers(false);
+      });
+    const unsub = subscribeSharedDriverLocations(
+      (locs) => {
+        if (mounted) setDriverLocations(locs);
+      },
+      (err) => {
+        if (mounted) {
+          setDriverSyncWarning((prev) =>
+            prev || formatFirestoreErrorMessageAr(err, 'تعذر مزامنة مواقع الباصات الحية.')
+          );
+        }
+      }
+    );
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [isFirebaseAuthenticated]);
+
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleQuickGoogleSignIn = async () => {
+    if (!isOnline) return;
+    setSigningInGoogle(true);
+    setDriverSyncWarning(null);
+    setAuthUnauthorizedDomain(null);
+    setAuthPopupBlocked(false);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const details = formatFirebaseAuthErrorAr(err);
+      setDriverSyncWarning(details.message);
+      if (details.unauthorizedDomain) setAuthUnauthorizedDomain(details.unauthorizedDomain);
+      if (details.popupBlocked) setAuthPopupBlocked(true);
+    } finally {
+      setSigningInGoogle(false);
+    }
+  };
 
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
@@ -212,6 +332,47 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
       effectiveDest.point.lng
     );
   }, [effectiveOrigin, effectiveDest]);
+
+  const rankedDrivers = useMemo(() => {
+    const referencePoint =
+      effectiveOrigin?.point ??
+      (location.lat !== null && location.lng !== null
+        ? { lat: location.lat, lng: location.lng }
+        : null);
+    return rankDriversForPassenger({
+      drivers,
+      locations: driverLocations,
+      passengerOriginPoint: referencePoint,
+      originAreaId: selectedOriginAreaId || location.matchedArea?.id,
+      destAreaId: selectedDestAreaId || undefined,
+      routeDistanceKm,
+    });
+  }, [
+    drivers,
+    driverLocations,
+    effectiveOrigin,
+    location.lat,
+    location.lng,
+    location.matchedArea?.id,
+    selectedOriginAreaId,
+    selectedDestAreaId,
+    routeDistanceKm,
+  ]);
+
+  const displayedDrivers = useMemo(() => {
+    if (driverFilterMode === 'available') {
+      return rankedDrivers.filter((m) => m.driver.availabilityStatus === 'available');
+    }
+    if (driverFilterMode === 'route') {
+      return rankedDrivers.filter((m) => m.coversDestination || m.coversOrigin);
+    }
+    return rankedDrivers;
+  }, [rankedDrivers, driverFilterMode]);
+
+  const sharedMapBuses = useMemo(
+    () => displayedDrivers.filter((m) => Boolean(m.location && m.location.sharingEnabled)),
+    [displayedDrivers]
+  );
 
   const handleMapClick = (lat: number, lng: number) => {
     const matched = findMatchingArea(lat, lng, activeAreas);
@@ -511,9 +672,13 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                 المسار المحدد: <strong>{effectiveOrigin.label}</strong> ←{' '}
                 <strong>{effectiveDest.label}</strong>
               </span>
-              <span className="text-[11px] text-teal-700 dark:text-teal-300">
-                عرض الباصات والأسعار والطلب سيُفعّل في المراحل 4–5
-              </span>
+              <a
+                href="#nearby-drivers-section"
+                className="inline-flex items-center gap-1 font-bold text-teal-800 dark:text-teal-300 hover:underline"
+              >
+                <span>عرض أقرب السائقين ({rankedDrivers.length})</span>
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </a>
             </div>
           )}
         </div>
@@ -722,18 +887,24 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
             originLabel={effectiveOrigin?.label}
             destinationPoint={effectiveDest?.point ?? null}
             destinationLabel={effectiveDest?.label}
+            busMarkers={sharedMapBuses}
+            focusedDriverId={focusedDriverId}
             interactionHint={
               pickMode === 'origin'
                 ? 'انقر على الخريطة أو على أي فرع لتعيينه نقطة انطلاق'
                 : pickMode === 'destination'
                 ? 'انقر على الخريطة أو على أي فرع لتعيينه وجهة دقيقة'
                 : inspectedArea
-                ? `تستعرض الآن فروع وشوارع ومعالم «${inspectedArea.name}» — انقر أي منطقة أخرى للتبديل`
+                ? `تستعرض «${inspectedArea.name}» · ${sharedMapBuses.length} باص بموقع مباشر على الخريطة`
                 : 'انقر على أي منطقة في عدن لعرض فروعها ومعالمها'
             }
             onMapClick={handleMapClick}
             onAreaSelect={handleAreaClickOnMap}
             onPlaceSelect={handlePlaceClickOnMap}
+            onBusSelect={(match) => {
+              setFocusedDriverId(match.driver.id);
+              setSelectedDriverMatch(match);
+            }}
           />
         </div>
 
@@ -902,6 +1073,268 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
         </div>
       </div>
 
+      {/* Nearest & Matching Approved Drivers (Phase 4) */}
+      <div
+        id="nearby-drivers-section"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Bus className="h-4 w-4 text-teal-800 dark:text-teal-400" />
+              <span>أقرب الباصات والسائقين المعتمدين ({displayedDrivers.length})</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              مرتبون حسب القرب الجغرافي، التوفر المباشر، وتغطية خط السير المطلوب.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
+              <button
+                type="button"
+                onClick={() => setDriverFilterMode('all')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
+                  driverFilterMode === 'all'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                الكل
+              </button>
+              <button
+                type="button"
+                onClick={() => setDriverFilterMode('available')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
+                  driverFilterMode === 'available'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                المتاحون الآن
+              </button>
+              <button
+                type="button"
+                onClick={() => setDriverFilterMode('route')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
+                  driverFilterMode === 'route'
+                    ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                المطابقون للمسار
+              </button>
+            </div>
+
+            {onOpenBusMap && (
+              <button
+                type="button"
+                onClick={onOpenBusMap}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span>خريطة الباصات والبحث بالكود</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!isFirebaseAuthenticated && (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5">
+            <span>
+              أنت تستخدم الجلسة المحلية برقم الهاتف. لعرض الباصات والمواقع الحية من السحابة، اربط جلستك بحساب Google أو فعّل الدخول المجهول في لوحة Firebase.
+            </span>
+            {isOnline && (
+              <button
+                type="button"
+                onClick={handleQuickGoogleSignIn}
+                disabled={signingInGoogle}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-1.5 text-xs font-bold disabled:opacity-50 shrink-0"
+              >
+                {signingInGoogle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>ربط بحساب Google</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {driverSyncWarning && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200 leading-relaxed space-y-2">
+            <div>{driverSyncWarning}</div>
+            {authUnauthorizedDomain && (
+              <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800 p-2.5 space-y-2 text-[11px] text-slate-700 dark:text-slate-300">
+                <div>
+                  أضف هذا النطاق في <strong>Firebase Console ← Authentication ← Settings ← Authorized domains</strong>:
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <code dir="ltr" className="font-mono-tabular text-[11px] text-slate-900 dark:text-white break-all">
+                    {authUnauthorizedDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyDomain(authUnauthorizedDomain)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                  >
+                    {copiedDomain ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedDomain ? 'تم النسخ' : 'نسخ'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+            {authPopupBlocked && typeof window !== 'undefined' && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-800 hover:bg-teal-900 text-white px-3 py-1.5 text-[11px] font-bold"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>فتح التطبيق في تبويب مستقل لتسجيل الدخول</span>
+              </a>
+            )}
+          </div>
+        )}
+
+        {loadingDrivers ? (
+          <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-teal-700" />
+            <span>جاري البحث عن أقرب الباصات المتاحة...</span>
+          </div>
+        ) : displayedDrivers.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            لا يوجد سائقون مطابقون لهذا الفلتر حالياً. جرّب اختيار «الكل» أو تصفح خريطة الباصات.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {displayedDrivers.slice(0, 9).map((match) => {
+              const { driver, location: dLoc, freshness, distanceKm, matchReasons } = match;
+              const farePreview = resolveOfficialFare({
+                pricingRules,
+                originAreaId: selectedOriginAreaId || location.matchedArea?.id,
+                destinationAreaId: selectedDestAreaId || undefined,
+                vehicleType: driver.vehicleType,
+                distanceKm: routeDistanceKm,
+              });
+              const availColor =
+                driver.availabilityStatus === 'available'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : driver.availabilityStatus === 'busy'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-slate-500 dark:text-slate-400';
+
+              return (
+                <div
+                  key={driver.id}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 hover:border-teal-700/40 transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {driver.fullName}
+                        </h3>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-mono-tabular">
+                          <span className="font-bold text-teal-800 dark:text-teal-300">
+                            {driver.driverCode}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{driver.plateNumber}</span>
+                        </div>
+                      </div>
+
+                      <div className="text-left shrink-0">
+                        <div className={`text-xs font-extrabold ${availColor}`}>
+                          {DRIVER_AVAILABILITY_LABELS[driver.availabilityStatus]}
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-end gap-1 text-xs font-mono-tabular text-slate-700 dark:text-slate-300">
+                          <Star className="h-3 w-3 text-amber-500 fill-amber-500" />
+                          <span>{driver.ratingCount > 0 ? driver.ratingAvg.toFixed(1) : 'جديد'}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-slate-700 dark:text-slate-300">
+                      <div className="font-semibold">
+                        {VEHICLE_TYPE_LABELS[driver.vehicleType]} — {driver.vehicleModel}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                        {driver.routeSummary}
+                      </div>
+                    </div>
+
+                    {/* Clean Unboxed Metadata */}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>
+                        {freshness === 'live'
+                          ? 'موقع مباشر'
+                          : freshness === 'last_known'
+                          ? `آخر موقع ${formatRelativeAgeArabic(dLoc?.updatedAt)}`
+                          : 'الموقع غير متاح'}
+                      </span>
+                      {distanceKm !== null && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-tabular font-bold text-teal-800 dark:text-teal-300">
+                            يبعد {distanceKm} كم
+                          </span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular font-bold text-slate-800 dark:text-slate-200">
+                        {farePreview.pricingSource === 'official' ? 'تسعيرة رسمية: ' : '~'}
+                        {farePreview.fareYer.toLocaleString('en-US')} ر.ي
+                      </span>
+                    </div>
+
+                    {matchReasons.length > 0 && (
+                      <div className="text-[11px] text-teal-800 dark:text-teal-300 font-semibold truncate">
+                        {matchReasons.slice(0, 3).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDriverMatch(match)}
+                      className="flex-1 min-h-[40px] rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-2 text-xs font-bold transition-colors"
+                    >
+                      التفاصيل والطلب
+                    </button>
+                    {dLoc && (
+                      <button
+                        type="button"
+                        onClick={() => setFocusedDriverId(driver.id)}
+                        title="تحديد على الخريطة"
+                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-teal-800 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <MapPin className="h-4 w-4" />
+                      </button>
+                    )}
+                    <a
+                      href={sanitizeTelHref(driver.phone)}
+                      aria-label={`اتصال بـ ${driver.fullName}`}
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Phone className="h-4 w-4" />
+                    </a>
+                    <a
+                      href={sanitizeWhatsAppHref(driver.whatsappPhone || driver.phone)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`واتساب ${driver.fullName}`}
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-emerald-700/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Active Aden Areas Directory Strip */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -973,6 +1406,28 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
           </div>
         )}
       </div>
+
+      {selectedDriverMatch && (
+        <DriverDetailsModal
+          profile={profile}
+          match={selectedDriverMatch}
+          areas={activeAreas}
+          pricingRules={pricingRules}
+          isOnline={isOnline}
+          originAreaId={selectedOriginAreaId || location.matchedArea?.id}
+          originLabel={effectiveOrigin?.label}
+          originPoint={effectiveOrigin?.point ?? null}
+          destinationAreaId={selectedDestAreaId || undefined}
+          destinationLabel={effectiveDest?.label}
+          destinationPoint={effectiveDest?.point ?? null}
+          routeDistanceKm={routeDistanceKm}
+          onClose={() => setSelectedDriverMatch(null)}
+          onOpenTripsCenter={onOpenTripsCenter}
+          onOpenInternalChat={onOpenInternalChat}
+          onScheduleWithDriver={onScheduleWithDriver}
+        />
+      )}
     </div>
   );
 };
+

@@ -11,7 +11,7 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   cacheAreaPlacesList,
   cacheAreasList,
@@ -781,8 +781,16 @@ export function findMatchingArea(
 }
 
 export async function fetchAreas(): Promise<AdenArea[]> {
-  if (!navigator.onLine) {
-    return getCachedAreasList();
+  if (!navigator.onLine || !auth.currentUser) {
+    const cached = await getCachedAreasList();
+    if (cached.length > 0) return cached;
+    return DEFAULT_ADEN_AREAS_CATALOG.map((a) => ({
+      ...a,
+      createdBy: 'system',
+      updatedBy: 'system',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })) as unknown as AdenArea[];
   }
 
   const path = 'areas';
@@ -961,8 +969,16 @@ export async function deleteArea(actor: UserProfile, area: AdenArea): Promise<vo
 // --- Area Places (Branches, Streets, Landmarks, Stations) ---
 
 export async function fetchAreaPlaces(): Promise<AreaPlace[]> {
-  if (!navigator.onLine) {
-    return getCachedAreaPlacesList();
+  if (!navigator.onLine || !auth.currentUser) {
+    const cached = await getCachedAreaPlacesList();
+    if (cached.length > 0) return cached;
+    return DEFAULT_ADEN_PLACES_CATALOG.map((p) => ({
+      ...p,
+      createdBy: 'system',
+      updatedBy: 'system',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })) as unknown as AreaPlace[];
   }
 
   const path = 'area_places';
@@ -1177,7 +1193,7 @@ export async function saveUserLocation(
     areaName: record.areaName,
   };
 
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     await enqueueOfflineOperation(
       {
         clientRequestId: `sync_location_${profile.uid}`,
@@ -1218,7 +1234,7 @@ export async function saveUserLocation(
 
 export async function fetchMyLastLocation(uid: string): Promise<UserLocationRecord | null> {
   const cached = await getCachedUserLocation(uid);
-  if (!navigator.onLine) return cached;
+  if (!navigator.onLine || !auth.currentUser) return cached;
 
   const path = `user_locations/${uid}`;
   try {

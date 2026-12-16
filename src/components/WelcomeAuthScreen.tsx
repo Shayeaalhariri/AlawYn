@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { signInAnonymously, signInWithPopup } from 'firebase/auth';
 import {
+  Check,
   CheckCircle2,
   CloudOff,
+  Copy,
+  ExternalLink,
   Loader2,
   Moon,
   Phone,
@@ -10,7 +13,7 @@ import {
   Sun,
   User as UserIcon,
 } from 'lucide-react';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, formatFirebaseAuthErrorAr, googleProvider } from '../lib/firebase';
 import { createUserProfile, normalizePhoneNumber } from '../services/userService';
 import { saveOfflineSession } from '../lib/offlineDb';
 import type { UserProfile } from '../types';
@@ -40,7 +43,20 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   const [nameInput, setNameInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [popupBlocked, setPopupBlocked] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
+
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     if (!isOnline) {
@@ -48,17 +64,19 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
       return;
     }
     setErrorMsg(null);
+    setUnauthorizedDomain(null);
+    setPopupBlocked(false);
     setLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user')) {
-        setErrorMsg('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.');
-      } else if (msg.includes('popup-blocked')) {
-        setErrorMsg('حظر المتصفح النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.');
-      } else {
-        setErrorMsg('تعذر تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى أو استخدام الدخول المباشر برقم الهاتف.');
+      const details = formatFirebaseAuthErrorAr(err);
+      setErrorMsg(details.message);
+      if (details.unauthorizedDomain) {
+        setUnauthorizedDomain(details.unauthorizedDomain);
+      }
+      if (details.popupBlocked) {
+        setPopupBlocked(true);
       }
     } finally {
       setLoading(false);
@@ -117,12 +135,12 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
         updatedAt: new Date().toISOString(),
       };
 
-      // Persist locally in IndexedDB & localStorage
+      // Persist locally in IndexedDB only (avoid plaintext PII in localStorage)
       await saveOfflineSession(userProfile, null).catch(() => {});
       try {
-        localStorage.setItem('alawayn_user_session', JSON.stringify(userProfile));
+        localStorage.removeItem('alawayn_user_session');
       } catch {
-        // Ignore quota/private browsing errors
+        // Ignore private browsing errors
       }
 
       // Attempt background Firestore sync
@@ -217,8 +235,39 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             )}
 
             {errorMsg && (
-              <div className="mb-5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
-                {errorMsg}
+              <div className="mb-5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed space-y-2.5">
+                <div>{errorMsg}</div>
+                {unauthorizedDomain && (
+                  <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800 p-2.5 space-y-2 text-[11px] text-slate-700 dark:text-slate-300">
+                    <div>
+                      أضف هذا النطاق في <strong>Firebase Console ← Authentication ← Settings ← Authorized domains</strong>:
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <code dir="ltr" className="font-mono-tabular text-[11px] text-slate-900 dark:text-white break-all">
+                        {unauthorizedDomain}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyDomain(unauthorizedDomain)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        {copiedDomain ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedDomain ? 'تم النسخ' : 'نسخ'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {popupBlocked && typeof window !== 'undefined' && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-800 hover:bg-teal-900 text-white px-3 py-1.5 text-[11px] font-bold"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>فتح التطبيق في تبويب مستقل لتسجيل الدخول</span>
+                  </a>
+                )}
               </div>
             )}
 

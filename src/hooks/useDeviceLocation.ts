@@ -4,8 +4,10 @@ import {
   findMatchingArea,
   saveUserLocation,
 } from '../services/areaLocationService';
+import { syncDriverOperationalLocation } from '../services/busLocationService';
 import type {
   AdenArea,
+  DriverRecord,
   LocationFreshnessStatus,
   LocationSource,
   UserProfile,
@@ -26,7 +28,11 @@ export interface DeviceLocationState {
 
 const LIVE_THRESHOLD_MS = 120_000; // 2 minutes max before a GPS fix is considered last-known rather than live
 
-export function useDeviceLocation(profile: UserProfile, areas: AdenArea[]) {
+export function useDeviceLocation(
+  profile: UserProfile,
+  areas: AdenArea[],
+  approvedDriverRecord?: DriverRecord | null
+) {
   const [state, setState] = useState<DeviceLocationState>({
     lat: null,
     lng: null,
@@ -123,11 +129,23 @@ export function useDeviceLocation(profile: UserProfile, areas: AdenArea[]) {
           areaId: match.area?.id ?? '',
           areaName: match.area?.name ?? '',
         });
+        if (approvedDriverRecord && approvedDriverRecord.approvalStatus === 'approved') {
+          await syncDriverOperationalLocation({
+            driver: approvedDriverRecord,
+            lat,
+            lng,
+            accuracy,
+            source,
+            sharingEnabled,
+            areaId: match.area?.id ?? '',
+            areaName: match.area?.name ?? '',
+          }).catch(() => {});
+        }
       } catch {
         // Offline cache already preserved inside saveUserLocation
       }
     },
-    [profile]
+    [profile, approvedDriverRecord]
   );
 
   const locateNow = useCallback(
@@ -196,6 +214,18 @@ export function useDeviceLocation(profile: UserProfile, areas: AdenArea[]) {
               areaId: prev.matchedArea?.id ?? '',
               areaName: prev.matchedArea?.name ?? '',
             }).catch(() => {});
+            if (approvedDriverRecord && approvedDriverRecord.approvalStatus === 'approved') {
+              syncDriverOperationalLocation({
+                driver: approvedDriverRecord,
+                lat: prev.lat,
+                lng: prev.lng,
+                accuracy: prev.accuracy ?? 0,
+                source: prev.source ?? 'gps',
+                sharingEnabled: false,
+                areaId: prev.matchedArea?.id ?? '',
+                areaName: prev.matchedArea?.name ?? '',
+              }).catch(() => {});
+            }
           }
           return { ...prev, sharingEnabled: false, freshness: nextFreshness };
         });
@@ -224,7 +254,7 @@ export function useDeviceLocation(profile: UserProfile, areas: AdenArea[]) {
         );
       }
     },
-    [applyNewCoordinates, locateNow, profile]
+    [applyNewCoordinates, locateNow, profile, approvedDriverRecord]
   );
 
   useEffect(() => {

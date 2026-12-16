@@ -98,4 +98,116 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
+export function formatFirestoreErrorMessageAr(
+  error: unknown,
+  fallback = 'تعذر إتمام العملية مع قاعدة البيانات حالياً.'
+): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  let detail = raw;
+
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; path?: string };
+    if (parsed?.error) {
+      detail = parsed.error;
+    }
+  } catch {
+    // Plain error string
+  }
+
+  const lower = detail.toLowerCase();
+  if (
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied') ||
+    lower.includes('permission denied')
+  ) {
+    if (!auth.currentUser) {
+      return 'أنت تتصفح حالياً بالجلسة المحلية دون مصادقة Firebase. لعرض البيانات السحابية الحية، سجّل الدخول بحساب Google أو فعّل الدخول المجهول (Anonymous) في لوحة تحكم Firebase.';
+    }
+    return 'لا تملك صلاحية كافية لقراءة هذه البيانات، أو لم يتم نشر تحديثات قواعد Firestore (firestore.rules) في مشروع Firebase بعد.';
+  }
+
+  if (lower.includes('client is offline') || lower.includes('network')) {
+    return 'تعذر الاتصال بالخادم حالياً؛ يتم عرض آخر البيانات المحفوظة محلياً.';
+  }
+
+  if (detail.trim().startsWith('{')) {
+    return fallback;
+  }
+
+  return detail || fallback;
+}
+
+export interface FirebaseAuthErrorDetails {
+  code: string;
+  message: string;
+  unauthorizedDomain?: string;
+  popupBlocked?: boolean;
+}
+
+export function formatFirebaseAuthErrorAr(error: unknown): FirebaseAuthErrorDetails {
+  const errObj = (error ?? {}) as { code?: unknown; message?: unknown };
+  const code = typeof errObj.code === 'string' ? errObj.code : '';
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const combined = `${code} ${msg}`.toLowerCase();
+
+  if (combined.includes('unauthorized-domain')) {
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+    return {
+      code: 'auth/unauthorized-domain',
+      unauthorizedDomain: hostname,
+      message: `نطاق التشغيل الحالي (${hostname || 'غير معروف'}) غير مضاف في قائمة النطاقات المصرح بها (Authorized domains) داخل مشروع Firebase (${firebaseConfig.projectId}).`,
+    };
+  }
+
+  if (combined.includes('popup-closed-by-user')) {
+    return {
+      code: 'auth/popup-closed-by-user',
+      message: 'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إتمام العملية.',
+    };
+  }
+
+  if (combined.includes('cancelled-popup-request')) {
+    return {
+      code: 'auth/cancelled-popup-request',
+      message: 'تم إلغاء طلب النافذة المنبثقة السابق. يرجى الضغط مرة واحدة والانتظار حتى تكتمل النافذة.',
+    };
+  }
+
+  if (combined.includes('popup-blocked')) {
+    return {
+      code: 'auth/popup-blocked',
+      popupBlocked: true,
+      message:
+        'حظر المتصفح أو إطار العرض النافذة المنبثقة لتسجيل الدخول. اسمح بالنوافذ المنبثقة أو افتح التطبيق في تبويب مستقل.',
+    };
+  }
+
+  if (combined.includes('operation-not-allowed')) {
+    return {
+      code: 'auth/operation-not-allowed',
+      message:
+        'تسجيل الدخول عبر Google غير مفعّل في إعدادات Authentication بمشروع Firebase. فعّل مزوّد Google من Sign-in method.',
+    };
+  }
+
+  if (combined.includes('network-request-failed')) {
+    return {
+      code: 'auth/network-request-failed',
+      message: 'تعذر الاتصال بخوادم Google للمصادقة. تحقق من اتصال الإنترنت وحاول مجدداً.',
+    };
+  }
+
+  if (combined.includes('account-exists-with-different-credential')) {
+    return {
+      code: 'auth/account-exists-with-different-credential',
+      message: 'يوجد حساب مسجل مسبقاً بنفس البريد الإلكتروني بطريقة دخول مختلفة.',
+    };
+  }
+
+  return {
+    code: code || 'auth/unknown',
+    message: `تعذر تسجيل الدخول عبر Google (${code || 'خطأ غير متوقع'}). يرجى المحاولة مرة أخرى.`,
+  };
+}
+
 export { firebaseConfig };

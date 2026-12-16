@@ -114,11 +114,23 @@ export interface AppSettings {
   updatedAt?: unknown;
 }
 
+export type OfflineQueueOperationType =
+  | 'update_profile'
+  | 'accept_policy'
+  | 'sync_location'
+  | 'sync_driver_location'
+  | 'update_driver_availability'
+  | 'mark_notification_read'
+  | 'create_trip_request'
+  | 'submit_trip_rating'
+  | 'create_complaint';
+
 export interface OfflineQueueItem {
   id: string;
   clientRequestId: string;
-  type: 'update_profile' | 'accept_policy' | 'sync_location';
+  type: OfflineQueueOperationType;
   uid: string;
+  titleAr?: string;
   payload: Record<string, unknown>;
   createdAt: string;
   retries: number;
@@ -266,6 +278,7 @@ export interface DriverRecord {
   ratingCount: number;
   tripsCount: number;
   isActive: boolean;
+  vehiclePhotoData?: string;
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -299,3 +312,463 @@ export interface OcrIdExtractionResult {
   confidence: 'high' | 'medium' | 'low';
   notes: string;
 }
+
+export interface DriverLocationRecord {
+  driverId: string;
+  uid: string;
+  driverCode: string;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  source: LocationSource;
+  sharingEnabled: boolean;
+  areaId: string;
+  areaName: string;
+  availabilityStatus: DriverAvailabilityStatus;
+  updatedAt?: string;
+}
+
+export interface TransitRoute {
+  id: string;
+  name: string;
+  originAreaId: string;
+  originAreaName: string;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  stopAreaIds: string[];
+  stopNamesSummary: string;
+  estimatedMinutes: number;
+  distanceKm: number;
+  baseFareHint: number;
+  isActive: boolean;
+  createdBy: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RankedDriverMatch {
+  driver: DriverRecord;
+  location: DriverLocationRecord | null;
+  freshness: LocationFreshnessStatus;
+  distanceKm: number | null;
+  routeDistanceKm: number | null;
+  coversOrigin: boolean;
+  coversDestination: boolean;
+  estimatedFareYer: number;
+  matchScore: number;
+  matchReasons: string[];
+}
+
+export type PricingVehicleScope = VehicleType | 'all';
+
+export interface PricingRule {
+  id: string;
+  originAreaId: string;
+  originAreaName: string;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  vehicleType: PricingVehicleScope;
+  baseFareYer: number;
+  perKmYer: number;
+  minFareYer: number;
+  maxFareYer: number;
+  estimatedMinutes: number;
+  notes: string;
+  isActive: boolean;
+  createdBy: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type TripRequestStatus =
+  | 'pending_driver'
+  | 'accepted_by_driver'
+  | 'confirmed_by_passenger'
+  | 'rejected_by_driver'
+  | 'cancelled_by_passenger'
+  | 'expired';
+
+export const TRIP_REQUEST_STATUS_LABELS: Record<TripRequestStatus, string> = {
+  pending_driver: 'بانتظار موافقة السائق',
+  accepted_by_driver: 'وافق السائق — بانتظار تأكيدك النهائي',
+  confirmed_by_passenger: 'تم التأكيد المتبادل وإنشاء المشوار',
+  rejected_by_driver: 'مرفوض من السائق',
+  cancelled_by_passenger: 'ملغي من الراكب',
+  expired: 'منتهي الصلاحية',
+};
+
+export interface TripRequestRecord {
+  id: string;
+  passengerUid: string;
+  passengerName: string;
+  passengerPhone: string;
+  driverId: string;
+  driverUid: string;
+  driverCode: string;
+  driverName: string;
+  driverPhone: string;
+  vehicleType: VehicleType;
+  plateNumber: string;
+  originAreaId: string;
+  originAreaName: string;
+  originLabel: string;
+  originLat: number;
+  originLng: number;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  destinationLabel: string;
+  destinationLat: number;
+  destinationLng: number;
+  distanceKm: number;
+  passengersCount: number;
+  estimatedFareYer: number;
+  proposedFareYer: number;
+  agreedFareYer: number;
+  pricingRuleId: string;
+  pricingSource: 'official' | 'estimated';
+  passengerNote: string;
+  driverResponseNote: string;
+  status: TripRequestStatus;
+  acceptedAt: string;
+  confirmedAt: string;
+  rejectedReason: string;
+  cancelledReason: string;
+  tripId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type TripStatus =
+  | 'confirmed'
+  | 'driver_en_route'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export const TRIP_STATUS_LABELS: Record<TripStatus, string> = {
+  confirmed: 'مؤكد — بانتظار تحرك السائق',
+  driver_en_route: 'السائق في طريقه إليك',
+  in_progress: 'المشوار جارٍ الآن',
+  completed: 'مكتمل ومنجز',
+  cancelled: 'ملغي',
+};
+
+export interface TripRecord {
+  id: string;
+  tripCode: string;
+  requestId: string;
+  passengerUid: string;
+  passengerName: string;
+  passengerPhone: string;
+  driverId: string;
+  driverUid: string;
+  driverCode: string;
+  driverName: string;
+  driverPhone: string;
+  vehicleType: VehicleType;
+  plateNumber: string;
+  originAreaId: string;
+  originAreaName: string;
+  originLabel: string;
+  originLat: number;
+  originLng: number;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  destinationLabel: string;
+  destinationLat: number;
+  destinationLng: number;
+  distanceKm: number;
+  passengersCount: number;
+  fareYer: number;
+  pricingRuleId: string;
+  status: TripStatus;
+  startedAt: string;
+  completedAt: string;
+  cancelledBy: 'passenger' | 'driver' | 'admin' | '';
+  cancellationReason: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type TripScheduleStatus =
+  | 'scheduled'
+  | 'driver_accepted'
+  | 'reminder_sent'
+  | 'converted_to_trip'
+  | 'cancelled'
+  | 'expired';
+
+export const TRIP_SCHEDULE_STATUS_LABELS: Record<TripScheduleStatus, string> = {
+  scheduled: 'مجدول — بانتظار قبول سائق',
+  driver_accepted: 'تم القبول — جاهز عند الموعد',
+  reminder_sent: 'تم إرسال التذكير — اقترب الموعد',
+  converted_to_trip: 'تم تحويله إلى مشوار نشط',
+  cancelled: 'ملغي',
+  expired: 'منتهي الموعد',
+};
+
+export interface TripScheduleRecord {
+  id: string;
+  scheduleCode: string;
+  passengerUid: string;
+  passengerName: string;
+  passengerPhone: string;
+  driverId: string;
+  driverUid: string;
+  driverCode: string;
+  driverName: string;
+  driverPhone: string;
+  isOpenRequest: boolean;
+  vehicleType: VehicleType | 'all';
+  plateNumber: string;
+  originAreaId: string;
+  originAreaName: string;
+  originLabel: string;
+  originLat: number;
+  originLng: number;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  destinationLabel: string;
+  destinationLat: number;
+  destinationLng: number;
+  distanceKm: number;
+  passengersCount: number;
+  estimatedFareYer: number;
+  proposedFareYer: number;
+  pricingRuleId: string;
+  scheduledAt: string;
+  reminderMinutesBefore: number;
+  reminderSentAt: string;
+  notes: string;
+  status: TripScheduleStatus;
+  convertedTripId: string;
+  cancelledReason: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type NotificationType =
+  | 'trip_request_new'
+  | 'trip_request_accepted'
+  | 'trip_request_rejected'
+  | 'trip_confirmed'
+  | 'trip_driver_en_route'
+  | 'trip_started'
+  | 'trip_completed'
+  | 'trip_cancelled'
+  | 'trip_rated'
+  | 'schedule_new'
+  | 'schedule_accepted'
+  | 'schedule_reminder'
+  | 'chat_message'
+  | 'complaint_new'
+  | 'complaint_updated'
+  | 'admin_broadcast'
+  | 'driver_status_update';
+
+export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
+  trip_request_new: 'طلب مشوار جديد',
+  trip_request_accepted: 'قبول طلب المشوار',
+  trip_request_rejected: 'رفض طلب المشوار',
+  trip_confirmed: 'تأكيد مشوار رسمي',
+  trip_driver_en_route: 'السائق في الطريق',
+  trip_started: 'بدء المشوار',
+  trip_completed: 'اكتمال المشوار',
+  trip_cancelled: 'إلغاء مشوار',
+  trip_rated: 'تقييم مشوار جديد',
+  schedule_new: 'جدولة مشوار مستقبلي',
+  schedule_accepted: 'قبول مشوار مجدول',
+  schedule_reminder: 'تذكير بموعد مشوار',
+  chat_message: 'رسالة محادثة جديدة',
+  complaint_new: 'شكوى أو بلاغ جديد',
+  complaint_updated: 'تحديث حالة الشكوى',
+  admin_broadcast: 'تنبيه إداري عام',
+  driver_status_update: 'تحديث حالة السائق',
+};
+
+export interface NotificationRecord {
+  id: string;
+  recipientUid: string;
+  recipientRole: UserRole | 'all';
+  senderUid: string;
+  senderName: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  targetSection: string;
+  targetEntityId: string;
+  isRead: boolean;
+  readAt: string;
+  isBroadcast: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DeviceTokenRecord {
+  uid: string;
+  token: string;
+  permission: 'default' | 'granted' | 'denied' | 'unsupported';
+  platform: string;
+  userAgent: string;
+  notificationsEnabled: boolean;
+  updatedAt?: unknown;
+}
+
+export type ChatMessageType = 'text' | 'image' | 'audio';
+export type ChatMessageStatus = 'sent' | 'delivered' | 'read';
+
+export interface ConversationRecord {
+  id: string;
+  participantUids: string[];
+  passengerUid: string;
+  passengerName: string;
+  driverUid: string;
+  driverName: string;
+  driverId: string;
+  driverCode: string;
+  tripId: string;
+  lastMessagePreview: string;
+  lastMessageType: ChatMessageType;
+  lastSenderUid: string;
+  lastMessageAt: string;
+  unreadByPassenger: number;
+  unreadByDriver: number;
+  isReported: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  conversationId: string;
+  senderUid: string;
+  senderName: string;
+  recipientUid: string;
+  type: ChatMessageType;
+  body: string;
+  mediaDataUrl: string;
+  mediaMimeType: string;
+  audioDurationSec: number;
+  status: ChatMessageStatus;
+  deliveredAt: string;
+  readAt: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ChatReportStatus = 'open' | 'reviewed' | 'action_taken' | 'dismissed';
+
+export const CHAT_REPORT_STATUS_LABELS: Record<ChatReportStatus, string> = {
+  open: 'قيد المراجعة',
+  reviewed: 'تم الاطلاع',
+  action_taken: 'تم اتخاذ إجراء',
+  dismissed: 'مغلق / لا توجد مخالفة',
+};
+
+export interface ChatReportRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  reporterUid: string;
+  reporterName: string;
+  reportedUid: string;
+  reportedName: string;
+  reason: string;
+  messageExcerpt: string;
+  conversationContextJson: string;
+  status: ChatReportStatus;
+  reviewedBy: string;
+  reviewNote: string;
+  reviewedAt: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface TripRatingRecord {
+  id: string; // == tripId
+  tripId: string;
+  tripCode: string;
+  passengerUid: string;
+  passengerName: string;
+  driverId: string;
+  driverUid: string;
+  driverCode: string;
+  driverName: string;
+  originAreaId: string;
+  originAreaName: string;
+  destinationAreaId: string;
+  destinationAreaName: string;
+  driverStars: number;
+  appStars: number;
+  comment: string;
+  appComment: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ComplaintCategory =
+  | 'driver_behavior'
+  | 'fare_overcharge'
+  | 'safety'
+  | 'route_deviation'
+  | 'app_issue'
+  | 'passenger_behavior'
+  | 'other';
+
+export const COMPLAINT_CATEGORY_LABELS: Record<ComplaintCategory, string> = {
+  driver_behavior: 'سلوك السائق أو التأخير',
+  fare_overcharge: 'مخالفة التسعيرة الرسمية',
+  safety: 'السلامة والقيادة',
+  route_deviation: 'تغيير خط السير',
+  app_issue: 'مشكلة تقنية في التطبيق',
+  passenger_behavior: 'سلوك الراكب',
+  other: 'ملاحظة أو شكوى أخرى',
+};
+
+export type ComplaintStatus = 'open' | 'under_review' | 'resolved' | 'rejected';
+
+export const COMPLAINT_STATUS_LABELS: Record<ComplaintStatus, string> = {
+  open: 'جديدة — بانتظار المراجعة',
+  under_review: 'قيد التحقيق والمتابعة',
+  resolved: 'تمت المعالجة والحل',
+  rejected: 'مغلقة / مرفوضة',
+};
+
+export type ComplaintPriority = 'low' | 'medium' | 'high';
+
+export const COMPLAINT_PRIORITY_LABELS: Record<ComplaintPriority, string> = {
+  low: 'منخفضة',
+  medium: 'متوسطة',
+  high: 'عاجلة',
+};
+
+export interface ComplaintRecord {
+  id: string;
+  complaintCode: string;
+  reporterUid: string;
+  reporterName: string;
+  reporterPhone: string;
+  reporterRole: UserRole;
+  againstUid: string;
+  againstName: string;
+  againstRole: UserRole | '';
+  driverId: string;
+  driverCode: string;
+  tripId: string;
+  tripCode: string;
+  category: ComplaintCategory;
+  priority: ComplaintPriority;
+  subject: string;
+  description: string;
+  status: ComplaintStatus;
+  assignedStaffUid: string;
+  reviewedByName: string;
+  resolutionNote: string;
+  resolvedAt: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+

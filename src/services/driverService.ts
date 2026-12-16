@@ -15,8 +15,10 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   cacheDriversList,
+  enqueueOfflineOperation,
   getCachedDriversList,
   setLastSyncTime,
+  upsertCachedDriver,
 } from '../lib/offlineDb';
 import type {
   DriverApprovalStatus,
@@ -29,6 +31,7 @@ import type {
   VehicleType,
 } from '../types';
 import { VALIDATION_LIMITS } from '../types';
+import { updateDriverLocationAvailability } from './busLocationService';
 import { normalizePhoneNumber, sanitizeString, writeAuditLog } from './userService';
 
 export function generateUniqueDriverCode(): string {
@@ -189,7 +192,7 @@ export async function compressImageFileToDataUrl(
  */
 export async function extractIdCardViaOcr(
   imageDataUrl: string,
-  userProfile?: UserProfile | null
+  _userProfile?: UserProfile | null
 ): Promise<OcrIdExtractionResult> {
   if (!navigator.onLine) {
     throw new Error(
@@ -197,13 +200,24 @@ export async function extractIdCardViaOcr(
     );
   }
 
-  let token = '';
   const currentUser = auth.currentUser;
-  if (currentUser) {
-    token = await currentUser.getIdToken().catch(() => '');
+  if (!currentUser) {
+    throw new Error(
+      'يتطلب فحص البطاقة بالذكاء الاصطناعي جلسة مصادقة سحابية فعّالة. يرجى ربط الحساب أو إدخال البيانات يدوياً.'
+    );
   }
+
+  let token = '';
+  try {
+    token = await currentUser.getIdToken();
+  } catch {
+    token = '';
+  }
+
   if (!token) {
-    token = userProfile?.uid || 'phone_user';
+    throw new Error(
+      'تعذر الحصول على رمز التحقق السحابي. يرجى إعادة تسجيل الدخول أو إدخال البيانات يدوياً.'
+    );
   }
 
   const response = await fetch('/api/drivers/ocr-id', {
@@ -325,7 +339,7 @@ export function validateDriverPayload(
 }
 
 export async function fetchDrivers(isStaff: boolean): Promise<DriverRecord[]> {
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     const cached = await getCachedDriversList();
     return isStaff ? cached : cached.filter((d) => d.approvalStatus === 'approved' && d.isActive);
   }
@@ -355,7 +369,11 @@ export async function fetchDrivers(isStaff: boolean): Promise<DriverRecord[]> {
 }
 
 export async function fetchMyDriverApplication(uid: string): Promise<DriverRecord | null> {
-  const path = `drivers/${uid}`;
+  if (!navigator.onLine || !auth.currentUser) {
+    const cached = await getCachedDriversList();
+    return cached.find((d) => d.uid === uid || d.id === uid) ?? null;
+  }
+
   try {
     const snap = await getDoc(doc(db, 'drivers', uid));
     if (!snap.exists()) return null;
@@ -424,6 +442,7 @@ export async function submitDriverApplication(
     ratingCount: existingDriver?.ratingCount ?? 0,
     tripsCount: existingDriver?.tripsCount ?? 0,
     isActive: false,
+    vehiclePhotoData: payload.vehiclePhotoData || existingDriver?.vehiclePhotoData || existingDoc?.vehiclePhotoData || '',
     createdBy: existingDriver?.createdBy ?? actor.uid,
   };
 
@@ -532,6 +551,11 @@ export async function adminSaveDriver(
     ratingCount: params.existingDriver?.ratingCount ?? 0,
     tripsCount: params.existingDriver?.tripsCount ?? 0,
     isActive: isApproved ? params.isActive : false,
+    vehiclePhotoData:
+      params.payload.vehiclePhotoData ||
+      params.existingDriver?.vehiclePhotoData ||
+      params.existingDoc?.vehiclePhotoData ||
+      '',
     createdBy: params.existingDriver?.createdBy ?? actor.uid,
   };
 
@@ -693,20 +717,41 @@ export async function toggleDriverAvailability(
   driver: DriverRecord,
   availabilityStatus: DriverAvailabilityStatus
 ): Promise<DriverRecord> {
+  const updated: DriverRecord = {
+    ...driver,
+    availabilityStatus,
+  };
+  await upsertCachedDriver(updated).catch(() => {});
+
+  if (!navigator.onLine || !auth.currentUser) {
+    await enqueueOfflineOperation(
+      {
+        clientRequestId: `drv_avail_${driver.id}`,
+        type: 'update_driver_availability',
+        uid: driver.uid,
+        titleAr: `تغيير جاهزية السائق (${driver.driverCode})`,
+        payload: {
+          driverId: driver.id,
+          availabilityStatus,
+        },
+      },
+      { replaceExisting: true }
+    ).catch(() => {});
+    return updated;
+  }
+
   const path = `drivers/${driver.id}`;
   try {
     await updateDoc(doc(db, 'drivers', driver.id), {
       availabilityStatus,
       updatedAt: serverTimestamp(),
     });
+    await updateDriverLocationAvailability(driver.id, availabilityStatus);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
-  return {
-    ...driver,
-    availabilityStatus,
-  };
+  return updated;
 }
 
 export async function deleteDriverRecord(actor: UserProfile, driver: DriverRecord): Promise<void> {

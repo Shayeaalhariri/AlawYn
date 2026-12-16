@@ -1,5 +1,20 @@
 import React from 'react';
-import { ArrowLeft, Bus, FileText, History, Map, Shield, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  BarChart3,
+  Bell,
+  Bus,
+  CalendarClock,
+  Coins,
+  FileText,
+  History,
+  Map,
+  MessageCircle,
+  MessageSquareWarning,
+  Navigation,
+  Shield,
+  Users,
+} from 'lucide-react';
 import {
   MODERATOR_PERMISSIONS_CATALOG,
   type ModeratorRecord,
@@ -10,8 +25,16 @@ import { SyncStatusBar } from './SyncStatusBar';
 
 export type NavSection =
   | 'map'
+  | 'buses'
+  | 'trips'
+  | 'schedules'
+  | 'chat'
+  | 'notifications'
+  | 'complaints'
+  | 'analytics'
   | 'overview'
   | 'drivers'
+  | 'pricing'
   | 'driver_apply'
   | 'areas'
   | 'users'
@@ -99,6 +122,163 @@ export const RoleHomeOverview: React.FC<RoleHomeOverviewProps> = ({
             عرض المناطق، تحديد الموقع المباشر GPS، واختيار نقطة الانطلاق والوجهة.
           </p>
         </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('buses')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+              <Bus className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            خريطة الباصات والبحث بالكود
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            تصفح مواقع السائقين المعتمدين، البحث برقم اللوحة أو كود السائق، ومعرفة حالة التوفر.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('trips')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+              <Navigation className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            مركز المشاوير والطلبات
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            متابعة طلبات المشاوير، الموافقة المتبادلة، ولوحة السائق لتشغيل الرحلات.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('schedules')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+              <CalendarClock className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            المشاوير المجدولة
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            حجز رحلات مستقبلية مع تذكير تلقائي من الخادم وتحويل مباشر لمشوار نشط.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('chat')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+              <MessageCircle className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            المحادثات الفورية
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            محادثة خاصة بين الراكب والسائق بالرسائل النصية والصوتية والصور وإيصالات القراءة.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('notifications')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+              <Bell className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            مركز الإشعارات والتنبيهات
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            متابعة تنبيهات المشاوير والجدولة وإرسال إعلانات الإدارة للركاب والسائقين.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('complaints')}
+          className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+              <MessageSquareWarning className="h-5 w-5" />
+            </div>
+            <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+            الشكاوى والبلاغات
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            تقديم ومراجعة البلاغات عن المشاوير والتسعيرة ومتابعة قرارات المعالجة.
+          </p>
+        </button>
+
+        {(isSuperAdmin ||
+          (isModerator && (perms.includes('view_reports') || perms.includes('review_complaints')))) && (
+          <button
+            type="button"
+            onClick={() => onNavigate('analytics')}
+            className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+                <BarChart3 className="h-5 w-5" />
+              </div>
+              <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+            </div>
+            <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+              التحليلات وتصدير التقارير
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              مؤشرات الأداء والإيرادات والتقييمات وتصدير الجداول بصيغ Excel وCSV وPDF.
+            </p>
+          </button>
+        )}
+
+        {(isSuperAdmin || (isModerator && perms.includes('manage_pricing'))) && (
+          <button
+            type="button"
+            onClick={() => onNavigate('pricing')}
+            className="text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 hover:border-teal-700/50 transition-colors group"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
+                <Coins className="h-5 w-5" />
+              </div>
+              <ArrowLeft className="h-4 w-4 text-slate-400 group-hover:text-teal-700 transition-colors" />
+            </div>
+            <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+              إدارة التسعير الرسمي
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              تحديد أجرة الخطوط الرسمية بين مديريات عدن والحد الأدنى والأعلى لكل مركبة.
+            </p>
+          </button>
+        )}
 
         {(isSuperAdmin ||
           (isModerator && (perms.includes('manage_drivers') || perms.includes('approve_drivers')))) && (
@@ -276,17 +456,17 @@ export const RoleHomeOverview: React.FC<RoleHomeOverviewProps> = ({
         </div>
       )}
 
-      {/* Next Phase Preview Card */}
-      <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/40 p-5 flex items-start gap-4">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-900/10 dark:bg-teal-400/10 text-teal-800 dark:text-teal-300 shrink-0">
-          <Bus className="h-5 w-5" />
+      {/* Platform Security & Offline Sync Readiness */}
+      <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 p-5 flex items-start gap-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-700 text-white shrink-0">
+          <Shield className="h-5 w-5" />
         </div>
         <div>
           <div className="text-sm font-bold text-slate-900 dark:text-white">
-            المرحلة الرابعة القادمة: عرض الباصات على الخريطة والبحث عن أقرب السائقين
+            المنصة مكتملة ومحصّنة: المزامنة الذكية أوفلاين والأمان الشامل
           </div>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            بعد اعتمادك للمرحلة الثالثة، سنعرض مواقع السائقين المعتمدين على خريطة عدن ونرتّب أقرب الباصات المتاحة للراكب مع التقييمات وحالة العمل المباشرة.
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            تم تفعيل التحقق التشفيري الكامل للهوية والجلسة دون تخزين بيانات حساسة غير آمنة، وتغطية طابور المزامنة المحلي لطلبات المشاوير والمواقع والتقييمات والشكاوى وإيصالات القراءة، مع دعم تحديث تطبيق PWA تلقائياً دون فقدان البيانات المحلية.
           </p>
         </div>
       </div>

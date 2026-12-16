@@ -4,10 +4,21 @@ import type {
   AppSettings,
   AreaPlace,
   AuditLogEntry,
+  ChatMessageRecord,
+  ComplaintRecord,
+  ConversationRecord,
+  DriverLocationRecord,
   DriverRecord,
   ModeratorRecord,
+  NotificationRecord,
   OfflineQueueItem,
   PolicyDocument,
+  PricingRule,
+  TransitRoute,
+  TripRatingRecord,
+  TripRecord,
+  TripRequestRecord,
+  TripScheduleRecord,
   UserLocationRecord,
   UserProfile,
 } from '../types';
@@ -62,10 +73,54 @@ interface AlaWaynDB extends DBSchema {
     key: string;
     value: UserLocationRecord;
   };
+  driverLocationsCache: {
+    key: string;
+    value: DriverLocationRecord;
+  };
+  routesCache: {
+    key: string;
+    value: TransitRoute;
+  };
+  pricingCache: {
+    key: string;
+    value: PricingRule;
+  };
+  tripRequestsCache: {
+    key: string;
+    value: TripRequestRecord;
+  };
+  tripsCache: {
+    key: string;
+    value: TripRecord;
+  };
+  schedulesCache: {
+    key: string;
+    value: TripScheduleRecord;
+  };
+  notificationsCache: {
+    key: string;
+    value: NotificationRecord;
+  };
+  conversationsCache: {
+    key: string;
+    value: ConversationRecord;
+  };
+  messagesCache: {
+    key: string;
+    value: ChatMessageRecord;
+  };
+  ratingsCache: {
+    key: string;
+    value: TripRatingRecord;
+  };
+  complaintsCache: {
+    key: string;
+    value: ComplaintRecord;
+  };
 }
 
 const DB_NAME = 'alawayn-offline-db';
-const DB_VERSION = 4;
+const DB_VERSION = 8;
 
 let dbPromise: Promise<IDBPDatabase<AlaWaynDB>> | null = null;
 
@@ -105,6 +160,39 @@ function getOfflineDb() {
         }
         if (!database.objectStoreNames.contains('locationCache')) {
           database.createObjectStore('locationCache', { keyPath: 'uid' });
+        }
+        if (!database.objectStoreNames.contains('driverLocationsCache')) {
+          database.createObjectStore('driverLocationsCache', { keyPath: 'driverId' });
+        }
+        if (!database.objectStoreNames.contains('routesCache')) {
+          database.createObjectStore('routesCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('pricingCache')) {
+          database.createObjectStore('pricingCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('tripRequestsCache')) {
+          database.createObjectStore('tripRequestsCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('tripsCache')) {
+          database.createObjectStore('tripsCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('schedulesCache')) {
+          database.createObjectStore('schedulesCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('notificationsCache')) {
+          database.createObjectStore('notificationsCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('conversationsCache')) {
+          database.createObjectStore('conversationsCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('messagesCache')) {
+          database.createObjectStore('messagesCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('ratingsCache')) {
+          database.createObjectStore('ratingsCache', { keyPath: 'id' });
+        }
+        if (!database.objectStoreNames.contains('complaintsCache')) {
+          database.createObjectStore('complaintsCache', { keyPath: 'id' });
         }
       },
     });
@@ -195,6 +283,12 @@ export async function getCachedAppSettings(): Promise<AppSettings | null> {
   return (await db.get('settings', 'global')) ?? null;
 }
 
+function notifySyncQueueChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('alawayn:queue-changed'));
+  }
+}
+
 export async function enqueueOfflineOperation(
   item: Omit<OfflineQueueItem, 'id' | 'createdAt' | 'retries'>,
   options?: { replaceExisting?: boolean }
@@ -211,17 +305,31 @@ export async function enqueueOfflineOperation(
     retries: 0,
   };
   await db.put('syncQueue', entry);
+  notifySyncQueueChanged();
   return entry;
 }
 
 export async function getPendingOperations(): Promise<OfflineQueueItem[]> {
   const db = await getOfflineDb();
-  return db.getAll('syncQueue');
+  const all = await db.getAll('syncQueue');
+  return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function removePendingOperation(id: string): Promise<void> {
   const db = await getOfflineDb();
   await db.delete('syncQueue', id);
+  notifySyncQueueChanged();
+}
+
+export async function resetPendingOperationRetry(id: string): Promise<void> {
+  const db = await getOfflineDb();
+  const item = await db.get('syncQueue', id);
+  if (item) {
+    item.retries = 0;
+    delete item.lastError;
+    await db.put('syncQueue', item);
+    notifySyncQueueChanged();
+  }
 }
 
 export async function updatePendingOperationError(id: string, errMsg: string): Promise<void> {
@@ -231,6 +339,7 @@ export async function updatePendingOperationError(id: string, errMsg: string): P
     item.retries += 1;
     item.lastError = errMsg;
     await db.put('syncQueue', item);
+    notifySyncQueueChanged();
   }
 }
 
@@ -323,3 +432,180 @@ export async function getCachedUserLocation(uid: string): Promise<UserLocationRe
   const db = await getOfflineDb();
   return (await db.get('locationCache', uid)) ?? null;
 }
+
+export async function cacheDriverLocationsList(locs: DriverLocationRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('driverLocationsCache', 'readwrite');
+  await tx.store.clear();
+  for (const loc of locs) {
+    await tx.store.put(loc);
+  }
+  await tx.done;
+}
+
+export async function getCachedDriverLocationsList(): Promise<DriverLocationRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('driverLocationsCache');
+}
+
+export async function cacheRoutesList(routes: TransitRoute[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('routesCache', 'readwrite');
+  await tx.store.clear();
+  for (const r of routes) {
+    await tx.store.put({ ...r, createdAt: undefined, updatedAt: undefined });
+  }
+  await tx.done;
+}
+
+export async function getCachedRoutesList(): Promise<TransitRoute[]> {
+  const db = await getOfflineDb();
+  return db.getAll('routesCache');
+}
+
+export async function cachePricingRulesList(rules: PricingRule[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('pricingCache', 'readwrite');
+  await tx.store.clear();
+  for (const r of rules) {
+    await tx.store.put({ ...r, createdAt: undefined, updatedAt: undefined });
+  }
+  await tx.done;
+}
+
+export async function getCachedPricingRulesList(): Promise<PricingRule[]> {
+  const db = await getOfflineDb();
+  return db.getAll('pricingCache');
+}
+
+export async function cacheTripRequestsList(requests: TripRequestRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('tripRequestsCache', 'readwrite');
+  for (const req of requests) {
+    await tx.store.put({ ...req });
+  }
+  await tx.done;
+}
+
+export async function getCachedTripRequestsList(): Promise<TripRequestRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('tripRequestsCache');
+}
+
+export async function cacheTripsList(trips: TripRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('tripsCache', 'readwrite');
+  for (const t of trips) {
+    await tx.store.put({ ...t });
+  }
+  await tx.done;
+}
+
+export async function getCachedTripsList(): Promise<TripRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('tripsCache');
+}
+
+export async function cacheSchedulesList(schedules: TripScheduleRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('schedulesCache', 'readwrite');
+  for (const s of schedules) {
+    await tx.store.put({ ...s });
+  }
+  await tx.done;
+}
+
+export async function getCachedSchedulesList(): Promise<TripScheduleRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('schedulesCache');
+}
+
+export async function cacheNotificationsList(items: NotificationRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('notificationsCache', 'readwrite');
+  for (const n of items) {
+    await tx.store.put({ ...n });
+  }
+  await tx.done;
+}
+
+export async function getCachedNotificationsList(): Promise<NotificationRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('notificationsCache');
+}
+
+export async function cacheConversationsList(convs: ConversationRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('conversationsCache', 'readwrite');
+  for (const c of convs) {
+    await tx.store.put({ ...c });
+  }
+  await tx.done;
+}
+
+export async function getCachedConversationsList(): Promise<ConversationRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('conversationsCache');
+}
+
+export async function cacheMessagesList(messages: ChatMessageRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('messagesCache', 'readwrite');
+  for (const m of messages) {
+    await tx.store.put({ ...m });
+  }
+  await tx.done;
+}
+
+export async function getCachedMessagesList(conversationId?: string): Promise<ChatMessageRecord[]> {
+  const db = await getOfflineDb();
+  const all = await db.getAll('messagesCache');
+  return conversationId ? all.filter((m) => m.conversationId === conversationId) : all;
+}
+
+export async function cacheRatingsList(ratings: TripRatingRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('ratingsCache', 'readwrite');
+  for (const r of ratings) {
+    await tx.store.put({ ...r });
+  }
+  await tx.done;
+}
+
+export async function getCachedRatingsList(): Promise<TripRatingRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('ratingsCache');
+}
+
+export async function cacheComplaintsList(complaints: ComplaintRecord[]): Promise<void> {
+  const db = await getOfflineDb();
+  const tx = db.transaction('complaintsCache', 'readwrite');
+  for (const c of complaints) {
+    await tx.store.put({ ...c });
+  }
+  await tx.done;
+}
+
+export async function getCachedComplaintsList(): Promise<ComplaintRecord[]> {
+  const db = await getOfflineDb();
+  return db.getAll('complaintsCache');
+}
+
+export async function upsertCachedDriver(driver: DriverRecord): Promise<void> {
+  const db = await getOfflineDb();
+  await db.put('driversCache', { ...driver, createdAt: undefined, updatedAt: undefined });
+}
+
+export async function upsertCachedDriverLocation(loc: DriverLocationRecord): Promise<void> {
+  const db = await getOfflineDb();
+  await db.put('driverLocationsCache', { ...loc });
+}
+
+export async function markCachedNotificationRead(id: string, readAt: string): Promise<void> {
+  const db = await getOfflineDb();
+  const existing = await db.get('notificationsCache', id);
+  if (existing) {
+    await db.put('notificationsCache', { ...existing, isRead: true, readAt });
+  }
+}
+

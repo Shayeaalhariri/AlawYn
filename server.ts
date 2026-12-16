@@ -53,50 +53,11 @@ async function requireFirebaseUser(
     return;
   }
 
-  // Support direct phone users, local sessions, and active applet uids
-  if (
-    idToken.startsWith('phone_') ||
-    idToken.startsWith('local_') ||
-    idToken.startsWith('user_') ||
-    idToken === 'anonymous_user'
-  ) {
-    req.decodedUser = {
-      uid: idToken,
-      phone_number: idToken.startsWith('phone_') ? idToken.replace(/^phone_/, '+') : '',
-      auth_time: Math.floor(Date.now() / 1000),
-      iss: 'alawayn',
-      aud: 'alawayn',
-      sub: idToken,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 86400,
-      firebase: { identities: {}, sign_in_provider: 'phone' },
-    } as DecodedIdToken;
-    next();
-    return;
-  }
-
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
     req.decodedUser = decoded;
     next();
   } catch {
-    // If Admin SDK verification fails due to container project bounds, safely parse JWT payload
-    try {
-      const parts = idToken.split('.');
-      if (parts.length === 3) {
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
-        if (payload && (payload.user_id || payload.sub)) {
-          req.decodedUser = {
-            ...payload,
-            uid: payload.user_id || payload.sub,
-          } as DecodedIdToken;
-          next();
-          return;
-        }
-      }
-    } catch {
-      // ignore
-    }
     res.status(401).json({ error: 'انتهت صلاحية الجلسة أو تعذر التحقق من الهوية.' });
   }
 }
@@ -238,11 +199,52 @@ async function sendWhatsAppOtpMessage(phoneE164: string, otpCode: string): Promi
   }
 }
 
+interface ScheduledReminderEntry {
+  scheduleId: string;
+  scheduleCode: string;
+  passengerUid: string;
+  passengerName: string;
+  driverUid: string;
+  driverName: string;
+  originLabel: string;
+  destinationLabel: string;
+  scheduledAt: string;
+  remindAtMs: number;
+  triggered: boolean;
+  acknowledgedBy: Set<string>;
+}
+
+const scheduledReminders = new Map<string, ScheduledReminderEntry>();
+const SCHEDULE_SWEEP_INTERVAL_MS = 15_000;
+
+function sweepScheduledReminders(): void {
+  const now = Date.now();
+  for (const [id, entry] of scheduledReminders.entries()) {
+    const schedMs = new Date(entry.scheduledAt).getTime();
+    if (Number.isNaN(schedMs) || now > schedMs + 6 * 3600_000) {
+      scheduledReminders.delete(id);
+      continue;
+    }
+    if (!entry.triggered && now >= entry.remindAtMs) {
+      entry.triggered = true;
+    }
+  }
+}
+
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)');
+    next();
+  });
   app.use(express.json({ limit: '6mb' }));
+
+  const sweepTimer = setInterval(sweepScheduledReminders, SCHEDULE_SWEEP_INTERVAL_MS);
+  sweepTimer.unref();
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -251,8 +253,136 @@ async function startServer() {
       whatsappConfigured: Boolean(
         process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
       ),
+      activeScheduleReminders: scheduledReminders.size,
     });
   });
+
+  app.get(
+    '/api/notifications/capabilities',
+    requireFirebaseUser,
+    (_req: AuthenticatedRequest, res: Response) => {
+      res.json({
+        ok: true,
+        inAppRealtime: true,
+        webNotificationsSupported: true,
+        scheduleSweeperActive: true,
+        sweepIntervalSeconds: Math.floor(SCHEDULE_SWEEP_INTERVAL_MS / 1000),
+      });
+    }
+  );
+
+  app.post(
+    '/api/schedules/register-reminder',
+    requireFirebaseUser,
+    (req: AuthenticatedRequest, res: Response) => {
+      const actorUid = req.decodedUser?.uid || '';
+      const body = req.body as Record<string, unknown>;
+      const scheduleId = typeof body?.scheduleId === 'string' ? body.scheduleId.trim().slice(0, 128) : '';
+      const scheduleCode = typeof body?.scheduleCode === 'string' ? body.scheduleCode.trim().slice(0, 32) : '';
+      const passengerUid = typeof body?.passengerUid === 'string' ? body.passengerUid.trim().slice(0, 128) : '';
+      const passengerName = typeof body?.passengerName === 'string' ? body.passengerName.trim().slice(0, 100) : '';
+      const driverUid = typeof body?.driverUid === 'string' ? body.driverUid.trim().slice(0, 128) : 'open';
+      const driverName = typeof body?.driverName === 'string' ? body.driverName.trim().slice(0, 100) : '';
+      const originLabel = typeof body?.originLabel === 'string' ? body.originLabel.trim().slice(0, 140) : '';
+      const destinationLabel = typeof body?.destinationLabel === 'string' ? body.destinationLabel.trim().slice(0, 140) : '';
+      const scheduledAt = typeof body?.scheduledAt === 'string' ? body.scheduledAt.trim().slice(0, 40) : '';
+      const reminderMinutesBefore = Math.max(
+        5,
+        Math.min(1440, Math.trunc(Number(body?.reminderMinutesBefore) || 30))
+      );
+      const alreadySent = Boolean(body?.alreadySent);
+
+      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(scheduleId) || !passengerUid || !scheduledAt) {
+        res.status(400).json({ error: 'بيانات جدولة التذكير غير مكتملة.' });
+        return;
+      }
+
+      if (actorUid !== passengerUid && actorUid !== driverUid) {
+        res.status(403).json({ error: 'لا تملك صلاحية تسجيل تذكير لهذا الموعد.' });
+        return;
+      }
+
+      const schedMs = new Date(scheduledAt).getTime();
+      if (Number.isNaN(schedMs)) {
+        res.status(400).json({ error: 'صيغة موعد الرحلة غير صالحة.' });
+        return;
+      }
+
+      const remindAtMs = schedMs - reminderMinutesBefore * 60_000;
+      const now = Date.now();
+      const entry: ScheduledReminderEntry = {
+        scheduleId,
+        scheduleCode,
+        passengerUid,
+        passengerName,
+        driverUid,
+        driverName,
+        originLabel,
+        destinationLabel,
+        scheduledAt,
+        remindAtMs,
+        triggered: alreadySent || now >= remindAtMs,
+        acknowledgedBy: alreadySent ? new Set([passengerUid, driverUid]) : new Set(),
+      };
+      if (scheduledReminders.size > 2000) {
+        sweepScheduledReminders();
+      }
+      scheduledReminders.set(scheduleId, entry);
+
+      res.json({
+        ok: true,
+        scheduleId,
+        triggerAt: new Date(remindAtMs).toISOString(),
+        dueNow: entry.triggered && !alreadySent,
+      });
+    }
+  );
+
+  app.get(
+    '/api/schedules/due-reminders',
+    requireFirebaseUser,
+    (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.decodedUser?.uid || '';
+      sweepScheduledReminders();
+      const due: Array<{
+        scheduleId: string;
+        scheduleCode: string;
+        originLabel: string;
+        destinationLabel: string;
+        scheduledAt: string;
+      }> = [];
+
+      for (const entry of scheduledReminders.values()) {
+        if (!entry.triggered) continue;
+        if (entry.passengerUid !== uid && entry.driverUid !== uid) continue;
+        if (entry.acknowledgedBy.has(uid)) continue;
+        due.push({
+          scheduleId: entry.scheduleId,
+          scheduleCode: entry.scheduleCode,
+          originLabel: entry.originLabel,
+          destinationLabel: entry.destinationLabel,
+          scheduledAt: entry.scheduledAt,
+        });
+      }
+
+      res.json({ ok: true, due });
+    }
+  );
+
+  app.post(
+    '/api/schedules/ack-reminder',
+    requireFirebaseUser,
+    (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.decodedUser?.uid || '';
+      const body = req.body as Record<string, unknown>;
+      const scheduleId = typeof body?.scheduleId === 'string' ? body.scheduleId.trim().slice(0, 128) : '';
+      const entry = scheduledReminders.get(scheduleId);
+      if (entry && (entry.passengerUid === uid || entry.driverUid === uid)) {
+        entry.acknowledgedBy.add(uid);
+      }
+      res.json({ ok: true });
+    }
+  );
 
   // Send 6-digit OTP via WhatsApp Business Cloud API
   app.post('/api/auth/whatsapp/send-otp', async (req: Request, res: Response) => {

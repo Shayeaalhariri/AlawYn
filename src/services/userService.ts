@@ -144,6 +144,7 @@ export function sanitizeString(value: string, maxLength: number): string {
 }
 
 export async function writeAuditLog(entry: Omit<AuditLogEntry, 'createdAt'>): Promise<void> {
+  if (!navigator.onLine || !auth.currentUser) return;
   const path = 'audit_logs';
   const docRef = doc(collection(db, path));
   try {
@@ -368,7 +369,7 @@ export async function updateOwnProfile(
 }
 
 export async function fetchPolicy(policyId = 'usage_policy'): Promise<PolicyDocument> {
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     const cached = await getCachedPolicy(policyId);
     if (cached) return cached;
     return DEFAULT_USAGE_POLICY;
@@ -692,7 +693,7 @@ export async function fetchAuditLogs(): Promise<(AuditLogEntry & { id: string })
 }
 
 export async function fetchAppSettings(): Promise<AppSettings> {
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     const cached = await getCachedAppSettings();
     return cached ?? DEFAULT_APP_SETTINGS;
   }
@@ -754,7 +755,7 @@ export async function processPendingSyncQueue(uid: string): Promise<{
   syncedCount: number;
   failedCount: number;
 }> {
-  if (!navigator.onLine) return { syncedCount: 0, failedCount: 0 };
+  if (!navigator.onLine || !auth.currentUser) return { syncedCount: 0, failedCount: 0 };
   const items = await getPendingOperations();
   const myItems = items.filter((item) => item.uid === uid);
   let syncedCount = 0;
@@ -792,6 +793,129 @@ export async function processPendingSyncQueue(uid: string): Promise<{
           areaName: item.payload.areaName,
           updatedAt: serverTimestamp(),
         });
+      } else if (item.type === 'sync_driver_location') {
+        const driverId = String(item.payload.driverId ?? '');
+        if (!driverId) throw new Error('معرّف السائق مفقود في طابور الموقع.');
+        await setDoc(doc(db, 'driver_locations', driverId), {
+          driverId,
+          uid: String(item.payload.uid ?? uid),
+          driverCode: String(item.payload.driverCode ?? ''),
+          lat: Number(item.payload.lat ?? 12.7855),
+          lng: Number(item.payload.lng ?? 45.0187),
+          accuracy: Number(item.payload.accuracy ?? 0),
+          source: String(item.payload.source ?? 'gps'),
+          sharingEnabled: Boolean(item.payload.sharingEnabled),
+          areaId: String(item.payload.areaId ?? ''),
+          areaName: String(item.payload.areaName ?? ''),
+          availabilityStatus: String(item.payload.availabilityStatus ?? 'available'),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (item.type === 'update_driver_availability') {
+        const driverId = String(item.payload.driverId ?? '');
+        const availabilityStatus = String(item.payload.availabilityStatus ?? 'available');
+        if (!driverId) throw new Error('معرّف السائق مفقود.');
+        await updateDoc(doc(db, 'drivers', driverId), {
+          availabilityStatus,
+          updatedAt: serverTimestamp(),
+        });
+        const locRef = doc(db, 'driver_locations', driverId);
+        const locSnap = await getDoc(locRef);
+        if (locSnap.exists()) {
+          await updateDoc(locRef, {
+            availabilityStatus,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (item.type === 'mark_notification_read') {
+        const notificationId = String(item.payload.notificationId ?? '');
+        if (notificationId) {
+          await updateDoc(doc(db, 'notifications', notificationId), {
+            isRead: true,
+            readAt: String(item.payload.readAt ?? new Date().toISOString()),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (item.type === 'create_trip_request') {
+        const reqId = String(item.payload.id ?? item.clientRequestId);
+        const reqRef = doc(db, 'trip_requests', reqId);
+        const existingSnap = await getDoc(reqRef);
+        if (!existingSnap.exists()) {
+          await setDoc(reqRef, {
+            ...item.payload,
+            id: reqId,
+            passengerUid: auth.currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          const driverUid = String(item.payload.driverUid ?? '');
+          if (driverUid) {
+            const notifId = `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+            await setDoc(doc(db, 'notifications', notifId), {
+              id: notifId,
+              recipientUid: driverUid,
+              recipientRole: 'driver',
+              senderUid: auth.currentUser.uid,
+              senderName: String(item.payload.passengerName ?? 'راكب'),
+              type: 'trip_request_new',
+              title: 'طلب مشوار جديد بانتظارك',
+              body: `طلب ${String(item.payload.passengerName ?? 'راكب')} مشواراً من ${String(item.payload.originLabel ?? '')} إلى ${String(item.payload.destinationLabel ?? '')}.`,
+              targetSection: 'trips',
+              targetEntityId: reqId,
+              isRead: false,
+              readAt: '',
+              isBroadcast: false,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        }
+      } else if (item.type === 'submit_trip_rating') {
+        const tripId = String(item.payload.tripId ?? item.payload.id ?? '');
+        const driverId = String(item.payload.driverId ?? '');
+        if (!tripId || !driverId) throw new Error('بيانات التقييم ناقصة.');
+        const ratingRef = doc(db, 'ratings', tripId);
+        const existingRating = await getDoc(ratingRef);
+        if (!existingRating.exists()) {
+          const driverRef = doc(db, 'drivers', driverId);
+          const driverSnap = await getDoc(driverRef);
+          if (!driverSnap.exists()) throw new Error('تعذر العثور على ملف السائق.');
+          const driverData = driverSnap.data();
+          const prevCount = Math.max(0, Math.trunc(Number(driverData.ratingCount ?? 0)));
+          const prevAvg = Math.max(0, Math.min(5, Number(driverData.ratingAvg ?? 0)));
+          const driverStars = Math.max(1, Math.min(5, Math.round(Number(item.payload.driverStars) || 5)));
+          const nextCount = prevCount + 1;
+          const nextAvg = Number(((prevAvg * prevCount + driverStars) / nextCount).toFixed(2));
+
+          const batch = writeBatch(db);
+          batch.set(ratingRef, {
+            ...item.payload,
+            id: tripId,
+            tripId,
+            passengerUid: auth.currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(driverRef, {
+            ratingAvg: nextAvg,
+            ratingCount: nextCount,
+            lastRatedTripId: tripId,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+        }
+      } else if (item.type === 'create_complaint') {
+        const cmpId = String(item.payload.id ?? item.clientRequestId);
+        const cmpRef = doc(db, 'complaints', cmpId);
+        const existingCmp = await getDoc(cmpRef);
+        if (!existingCmp.exists()) {
+          await setDoc(cmpRef, {
+            ...item.payload,
+            id: cmpId,
+            reporterUid: auth.currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
       await removePendingOperation(item.id);
       syncedCount += 1;

@@ -19,6 +19,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { formatFirestoreErrorMessageAr } from '../lib/firebase';
 import { DEFAULT_ADEN_AREAS_CATALOG } from '../services/areaLocationService';
 import {
   adminSaveDriver,
@@ -135,7 +136,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       const list = await fetchDrivers(true);
       setDrivers(list);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل قائمة السائقين.');
+      setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تحميل قائمة السائقين.'));
     } finally {
       setLoading(false);
     }

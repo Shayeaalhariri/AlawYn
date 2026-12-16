@@ -7,8 +7,9 @@ import type {
   AreaPlaceCategory,
   LatLngPoint,
   LocationFreshnessStatus,
+  RankedDriverMatch,
 } from '../types';
-import { AREA_PLACE_CATEGORY_LABELS } from '../types';
+import { AREA_PLACE_CATEGORY_LABELS, DRIVER_AVAILABILITY_LABELS, VEHICLE_TYPE_LABELS } from '../types';
 
 // Simplified Aden Coastline & Landmass GeoJSON for Offline-First rendering
 const ADEN_OFFLINE_COASTLINE: GeoJSON.FeatureCollection = {
@@ -135,11 +136,14 @@ interface AdenInteractiveMapProps {
   editingCenter?: LatLngPoint | null;
   editingPlacePoint?: LatLngPoint | null;
   editingColor?: string;
+  busMarkers?: RankedDriverMatch[];
+  focusedDriverId?: string | null;
   interactionHint?: string;
   heightClass?: string;
   onMapClick?: (lat: number, lng: number) => void;
   onAreaSelect?: (area: AdenArea) => void;
   onPlaceSelect?: (place: AreaPlace) => void;
+  onBusSelect?: (match: RankedDriverMatch) => void;
 }
 
 export const AdenInteractiveMap: React.FC<AdenInteractiveMapProps> = ({
@@ -157,11 +161,14 @@ export const AdenInteractiveMap: React.FC<AdenInteractiveMapProps> = ({
   editingCenter,
   editingPlacePoint,
   editingColor = '#0B4F4A',
+  busMarkers = [],
+  focusedDriverId = null,
   interactionHint,
   heightClass = 'h-[420px] sm:h-[500px] lg:h-[560px]',
   onMapClick,
   onAreaSelect,
   onPlaceSelect,
+  onBusSelect,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -176,6 +183,8 @@ export const AdenInteractiveMap: React.FC<AdenInteractiveMapProps> = ({
   onAreaSelectRef.current = onAreaSelect;
   const onPlaceSelectRef = useRef(onPlaceSelect);
   onPlaceSelectRef.current = onPlaceSelect;
+  const onBusSelectRef = useRef(onBusSelect);
+  onBusSelectRef.current = onBusSelect;
 
   // Initialize Leaflet Map once
   useEffect(() => {
@@ -431,6 +440,60 @@ export const AdenInteractiveMap: React.FC<AdenInteractiveMapProps> = ({
         ).addTo(group);
       }
     }
+    // 5. Active Approved Bus / Driver Operational GPS Markers
+    if (busMarkers.length > 0) {
+      busMarkers.forEach((match) => {
+        if (!match.location || !match.location.sharingEnabled) return;
+        const isFocusedBus = focusedDriverId === match.driver.id;
+        const avail = match.driver.availabilityStatus;
+        const bgHex =
+          avail === 'available' && match.freshness === 'live'
+            ? '#059669'
+            : avail === 'offline'
+            ? '#475569'
+            : '#D97706';
+        const ringHex = isFocusedBus ? '#0F172A' : '#FFFFFF';
+        const iconHtml = `
+          <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-85%);">
+            <div style="background:${bgHex};color:#ffffff;border:2.5px solid ${ringHex};border-radius:10px;padding:3px 7px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(15,23,42,0.28);display:flex;align-items:center;gap:4px;">
+              <span>🚌</span>
+              <span style="font-family:monospace;">${match.driver.driverCode}</span>
+            </div>
+            <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid ${bgHex};"></div>
+          </div>
+        `;
+        const divIcon = L.divIcon({
+          html: iconHtml,
+          className: '',
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        const busMarker = L.marker([match.location.lat, match.location.lng], {
+          icon: divIcon,
+          zIndexOffset: isFocusedBus ? 900 : 500,
+        });
+        const freshnessLabel =
+          match.freshness === 'live'
+            ? 'موقع مباشر الآن'
+            : match.freshness === 'last_known'
+            ? 'آخر موقع معروف'
+            : 'غير متاح';
+        busMarker.bindPopup(
+          `<div style="min-width:175px;direction:rtl;text-align:right;font-family:inherit;">
+            <strong style="font-size:13px;">${match.driver.fullName}</strong>
+            <div style="font-size:11px;color:#0F766E;font-weight:700;margin-top:2px;">${match.driver.driverCode} · ${match.driver.plateNumber}</div>
+            <div style="font-size:11px;color:#475569;margin-top:3px;">${VEHICLE_TYPE_LABELS[match.driver.vehicleType]}</div>
+            <div style="font-size:11px;color:#334155;margin-top:2px;">${match.driver.routeSummary}</div>
+            <div style="font-size:11px;margin-top:4px;font-weight:700;color:${bgHex};">${DRIVER_AVAILABILITY_LABELS[avail]} · ${freshnessLabel}</div>
+          </div>`
+        );
+        busMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          onBusSelectRef.current?.(match);
+        });
+        busMarker.addTo(group);
+      });
+    }
   }, [
     areas,
     areaPlaces,
@@ -445,7 +508,22 @@ export const AdenInteractiveMap: React.FC<AdenInteractiveMapProps> = ({
     editingCenter,
     editingPlacePoint,
     editingColor,
+    busMarkers,
+    focusedDriverId,
   ]);
+
+  // Pan to focused driver bus marker if selected
+  const prevFocusedDriverRef = useRef<string | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusedDriverId) return;
+    if (prevFocusedDriverRef.current === focusedDriverId) return;
+    const match = busMarkers.find((b) => b.driver.id === focusedDriverId);
+    if (match?.location) {
+      prevFocusedDriverRef.current = focusedDriverId;
+      map.setView([match.location.lat, match.location.lng], 14, { animate: true });
+    }
+  }, [focusedDriverId, busMarkers]);
 
   // Smoothly pan/zoom map when focusedAreaId changes
   const prevFocusedRef = useRef<string | null>(null);

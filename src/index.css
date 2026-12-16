@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* RTL fixes for Leaflet map controls and popups */
+.leaflet-container {
+  font-family: var(--font-body);
+  direction: ltr;
+}
+.leaflet-popup-content {
+  direction: rtl;
+  text-align: right;
+  font-family: var(--font-body);
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --font-display: "Cairo", system-ui, -apple-system, sans-serif;
+    --font-body: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  html, body {
+    font-family: var(--font-body);
+    direction: rtl;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}

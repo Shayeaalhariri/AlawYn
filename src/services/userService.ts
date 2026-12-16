@@ -1,0 +1,812 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  cacheAppSettings,
+  cacheAuditLogs,
+  cachePolicy,
+  cacheUsersList,
+  enqueueOfflineOperation,
+  getCachedAppSettings,
+  getCachedAuditLogs,
+  getCachedPolicy,
+  getCachedUsersList,
+  getPendingOperations,
+  removePendingOperation,
+  saveOfflineSession,
+  setLastSyncTime,
+  updatePendingOperationError,
+} from '../lib/offlineDb';
+import {
+  type AppSettings,
+  type AuditLogEntry,
+  type AuthProviderType,
+  type ModeratorPermission,
+  type ModeratorRecord,
+  type PolicyDocument,
+  SUPER_ADMIN_EMAIL,
+  type UserProfile,
+  type UserRole,
+  type UserStatus,
+  VALIDATION_LIMITS,
+} from '../types';
+
+export const DEFAULT_USAGE_POLICY: PolicyDocument = {
+  id: 'usage_policy',
+  title: 'سياسة الاستخدام والشروط — منصة على وين',
+  version: 1,
+  updatedBy: 'system',
+  content: `مرحباً بك في منصة «على وين | Ala Wayn» للنقل والمواصلات داخل مدينة عدن.
+
+أولاً: شروط الاستخدام العامة
+1. يلتزم المستخدم بتقديم بيانات صحيحة ومحدثة عند التسجيل، وخاصة الاسم الكامل ورقم الهاتف الفعّال.
+2. تُستخدم المنصة لربط الركاب بسائقي الباصات والمركبات المعتمدين داخل مدينة عدن وفق التسعيرة الرسمية المعتمدة من إدارة النظام.
+3. يُمنع استخدام التطبيق في أي أغراض مخالفة للقانون أو الآداب العامة أو الإساءة للسائقين أو الركاب أو المشرفين.
+
+ثانياً: دقة الموقع والعمل دون إنترنت
+1. يعتمد تحديد الموقع المباشر على إشارة GPS وتوفر الاتصال بالإنترنت؛ وفي حال انقطاع الإنترنت تُعرض آخر بيانات محفوظة محلياً مع توضيح وقت آخر تحديث.
+2. أي طلبات أو تعديلات تُنشأ أثناء انقطاع الإنترنت تبقى في قائمة الانتظار المحلية ولا تُعدّ مؤكدة حتى تصل إلى الخادم وتتم مزامنتها.
+
+ثالثاً: الخصوصية وحماية البيانات
+1. تلتزم المنصة بحماية بيانات المستخدمين الشخصية (أرقام الهواتف، العناوين، ووثائق السائقين) وعدم مشاركتها مع أطراف غير مخولة.
+2. تخضع البلاغات والشكاوى والمحادثات المبلغ عنها لمراجعة الإدارة والمشرفين المخولين وفق ضوابط الخصوصية.
+3. يحق للمسؤول إيقاف أو تقييد أي حساب يخالف هذه الشروط لحماية سلامة الركاب والسائقين.
+
+بضغطك على «أوافق على الشروط وسياسة الاستخدام»، فإنك تقرّ بقراءة هذه الشروط والالتزام بها.`,
+};
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  id: 'global',
+  cityDefault: 'عدن',
+  allowDriverSelfRegister: true,
+  maintenanceMode: false,
+  supportPhone: '+967770000000',
+  updatedBy: 'system',
+};
+
+export function normalizePhoneNumber(raw: string): string {
+  // Translate Arabic-Indic numerals (٠-٩) to Latin digits (0-9)
+  const westernized = raw.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
+  const cleaned = westernized.replace(/[\s\-()]/g, '');
+  if (/^7[0-9]{8}$/.test(cleaned)) {
+    return `+967${cleaned}`;
+  }
+  if (/^07[0-9]{8}$/.test(cleaned)) {
+    return `+967${cleaned.slice(1)}`;
+  }
+  if (/^9677[0-9]{8}$/.test(cleaned)) {
+    return `+${cleaned}`;
+  }
+  if (/^\+9677[0-9]{8}$/.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^[0-9]{8,15}$/.test(cleaned)) {
+    return `+${cleaned}`;
+  }
+  return cleaned;
+}
+
+const PHONE_AUTH_EMAIL_DOMAIN = 'phone.alawayn.app';
+
+export function phoneToAuthEmail(rawPhone: string): string {
+  const normalized = normalizePhoneNumber(rawPhone);
+  const digits = normalized.replace(/^\+/, '');
+  return `phone_${digits}@${PHONE_AUTH_EMAIL_DOMAIN}`;
+}
+
+export function extractPhoneFromAuthEmail(email: string | null | undefined): string | null {
+  if (!email) return null;
+  const match = /^phone_([0-9]{7,15})@phone\.alawayn\.app$/i.exec(email.trim());
+  return match ? `+${match[1]}` : null;
+}
+
+export function validateUserInput(input: {
+  fullName: string;
+  phone: string;
+  email?: string;
+  address?: string;
+}): string | null {
+  const name = input.fullName.trim();
+  if (name.length < VALIDATION_LIMITS.NAME_MIN || name.length > VALIDATION_LIMITS.NAME_MAX) {
+    return `الاسم الكامل يجب أن يكون بين ${VALIDATION_LIMITS.NAME_MIN} و ${VALIDATION_LIMITS.NAME_MAX} حرفاً.`;
+  }
+  const phone = normalizePhoneNumber(input.phone);
+  if (
+    phone.length < VALIDATION_LIMITS.PHONE_MIN ||
+    phone.length > VALIDATION_LIMITS.PHONE_MAX ||
+    !VALIDATION_LIMITS.PHONE_REGEX.test(phone)
+  ) {
+    return 'يرجى إدخال رقم هاتف صحيح (مثال: 771234567 أو +967771234567).';
+  }
+  if (input.email && input.email.length > VALIDATION_LIMITS.EMAIL_MAX) {
+    return 'البريد الإلكتروني يتجاوز الحد المسموح.';
+  }
+  if (input.address && input.address.length > VALIDATION_LIMITS.ADDRESS_MAX) {
+    return `عنوان السكن يجب ألا يتجاوز ${VALIDATION_LIMITS.ADDRESS_MAX} حرفاً.`;
+  }
+  return null;
+}
+
+export function sanitizeString(value: string, maxLength: number): string {
+  return value.trim().slice(0, maxLength);
+}
+
+export async function writeAuditLog(entry: Omit<AuditLogEntry, 'createdAt'>): Promise<void> {
+  const path = 'audit_logs';
+  const docRef = doc(collection(db, path));
+  try {
+    await setDoc(docRef, {
+      actorUid: sanitizeString(entry.actorUid, VALIDATION_LIMITS.UID_MAX),
+      actorName: sanitizeString(entry.actorName, VALIDATION_LIMITS.NAME_MAX) || 'مستخدم',
+      actorRole: entry.actorRole,
+      actionType: sanitizeString(entry.actionType, 80),
+      targetType: sanitizeString(entry.targetType, 80),
+      targetId: sanitizeString(entry.targetId, VALIDATION_LIMITS.UID_MAX),
+      previousValue: sanitizeString(entry.previousValue, VALIDATION_LIMITS.AUDIT_VALUE_MAX),
+      newValue: sanitizeString(entry.newValue, VALIDATION_LIMITS.AUDIT_VALUE_MAX),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${path}/${docRef.id}`);
+  }
+}
+
+export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as UserProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchModeratorRecord(uid: string): Promise<ModeratorRecord | null> {
+  const path = `moderators/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'moderators', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as ModeratorRecord;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function createUserProfile(params: {
+  uid: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  address: string;
+  authProvider: AuthProviderType;
+  phoneVerified: boolean;
+}): Promise<UserProfile> {
+  const validationError = validateUserInput(params);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const normalizedPhone = normalizePhoneNumber(params.phone);
+  const isDesignatedSuperAdmin =
+    params.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() &&
+    auth.currentUser?.emailVerified === true;
+
+  const role: UserRole = isDesignatedSuperAdmin ? 'super_admin' : 'passenger';
+
+  const profilePayload: Omit<UserProfile, 'createdAt' | 'updatedAt'> = {
+    uid: params.uid,
+    fullName: sanitizeString(params.fullName, VALIDATION_LIMITS.NAME_MAX),
+    phone: normalizedPhone,
+    email: sanitizeString(params.email, VALIDATION_LIMITS.EMAIL_MAX),
+    address: sanitizeString(params.address, VALIDATION_LIMITS.ADDRESS_MAX),
+    role,
+    status: 'active',
+    suspendedUntil: '',
+    suspensionReason: '',
+    phoneVerified: params.phoneVerified,
+    authProvider: params.authProvider,
+    policyAcceptedVersion: 1,
+    policyAcceptedAt: new Date().toISOString(),
+  };
+
+  const path = `users/${params.uid}`;
+  try {
+    await setDoc(doc(db, 'users', params.uid), {
+      ...profilePayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // Record audit log for account creation if Firestore access is available
+    writeAuditLog({
+      actorUid: params.uid,
+      actorName: profilePayload.fullName,
+      actorRole: role,
+      actionType: 'user_registered',
+      targetType: 'user',
+      targetId: params.uid,
+      previousValue: '',
+      newValue: `تسجيل حساب جديد (${role}) عبر ${params.authProvider === 'google' ? 'Google' : 'الهاتف'}`,
+    }).catch(() => {});
+  } catch (error) {
+    console.warn('Firestore user write deferred or restricted:', error);
+  }
+
+  await saveOfflineSession(profilePayload, null);
+  await setLastSyncTime(new Date().toISOString());
+  return profilePayload;
+}
+
+export async function acceptUsagePolicy(
+  profile: UserProfile,
+  policyVersion: number
+): Promise<{ profile: UserProfile; synced: boolean }> {
+  const acceptedAt = new Date().toISOString();
+  const updated: UserProfile = {
+    ...profile,
+    policyAcceptedVersion: policyVersion,
+    policyAcceptedAt: acceptedAt,
+  };
+
+  if (!navigator.onLine) {
+    await enqueueOfflineOperation({
+      clientRequestId: `policy_${profile.uid}_v${policyVersion}`,
+      type: 'accept_policy',
+      uid: profile.uid,
+      payload: {
+        policyAcceptedVersion: policyVersion,
+        policyAcceptedAt: acceptedAt,
+      },
+    });
+    await saveOfflineSession(updated);
+    return { profile: updated, synced: false };
+  }
+
+  const path = `users/${profile.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', profile.uid), {
+      policyAcceptedVersion: policyVersion,
+      policyAcceptedAt: acceptedAt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await writeAuditLog({
+    actorUid: profile.uid,
+    actorName: profile.fullName,
+    actorRole: profile.role,
+    actionType: 'policy_accepted',
+    targetType: 'user',
+    targetId: profile.uid,
+    previousValue: `v${profile.policyAcceptedVersion}`,
+    newValue: `v${policyVersion}`,
+  });
+
+  await saveOfflineSession(updated);
+  await setLastSyncTime(new Date().toISOString());
+  return { profile: updated, synced: true };
+}
+
+export async function updateOwnProfile(
+  current: UserProfile,
+  updates: { fullName: string; phone: string; address: string; phoneVerified?: boolean }
+): Promise<{ profile: UserProfile; synced: boolean }> {
+  const err = validateUserInput({
+    fullName: updates.fullName,
+    phone: updates.phone,
+    email: current.email,
+    address: updates.address,
+  });
+  if (err) throw new Error(err);
+
+  const normalizedPhone = normalizePhoneNumber(updates.phone);
+  const cleanFullName = sanitizeString(updates.fullName, VALIDATION_LIMITS.NAME_MAX);
+  const cleanAddress = sanitizeString(updates.address, VALIDATION_LIMITS.ADDRESS_MAX);
+  const phoneChanged = normalizedPhone !== current.phone;
+  const nextPhoneVerified =
+    typeof updates.phoneVerified === 'boolean'
+      ? updates.phoneVerified
+      : phoneChanged
+      ? false
+      : current.phoneVerified;
+
+  const updated: UserProfile = {
+    ...current,
+    fullName: cleanFullName,
+    phone: normalizedPhone,
+    address: cleanAddress,
+    phoneVerified: nextPhoneVerified,
+  };
+
+  if (!navigator.onLine) {
+    await enqueueOfflineOperation({
+      clientRequestId: `profile_${current.uid}_${Date.now()}`,
+      type: 'update_profile',
+      uid: current.uid,
+      payload: {
+        fullName: cleanFullName,
+        phone: normalizedPhone,
+        address: cleanAddress,
+        phoneVerified: nextPhoneVerified,
+      },
+    });
+    await saveOfflineSession(updated);
+    return { profile: updated, synced: false };
+  }
+
+  const path = `users/${current.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', current.uid), {
+      fullName: cleanFullName,
+      phone: normalizedPhone,
+      address: cleanAddress,
+      phoneVerified: nextPhoneVerified,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await saveOfflineSession(updated);
+  await setLastSyncTime(new Date().toISOString());
+  return { profile: updated, synced: true };
+}
+
+export async function fetchPolicy(policyId = 'usage_policy'): Promise<PolicyDocument> {
+  if (!navigator.onLine) {
+    const cached = await getCachedPolicy(policyId);
+    if (cached) return cached;
+    return DEFAULT_USAGE_POLICY;
+  }
+
+  const path = `policies/${policyId}`;
+  try {
+    const snap = await getDoc(doc(db, 'policies', policyId));
+    if (snap.exists()) {
+      const policy = snap.data() as PolicyDocument;
+      await cachePolicy(policy);
+      return policy;
+    }
+    await cachePolicy(DEFAULT_USAGE_POLICY);
+    return DEFAULT_USAGE_POLICY;
+  } catch (_error) {
+    const cached = await getCachedPolicy(policyId);
+    if (cached) return cached;
+    return DEFAULT_USAGE_POLICY;
+  }
+}
+
+export async function savePolicy(
+  actor: UserProfile,
+  policy: { id: string; title: string; content: string; version: number }
+): Promise<PolicyDocument> {
+  const title = sanitizeString(policy.title, VALIDATION_LIMITS.POLICY_TITLE_MAX);
+  const content = sanitizeString(policy.content, VALIDATION_LIMITS.POLICY_CONTENT_MAX);
+
+  if (title.length < VALIDATION_LIMITS.POLICY_TITLE_MIN) {
+    throw new Error('عنوان السياسة قصير جداً.');
+  }
+  if (content.length < VALIDATION_LIMITS.POLICY_CONTENT_MIN) {
+    throw new Error('محتوى السياسة قصير جداً.');
+  }
+
+  const nextPolicy: PolicyDocument = {
+    id: policy.id,
+    title,
+    content,
+    version: policy.version,
+    updatedBy: actor.uid,
+  };
+
+  const path = `policies/${policy.id}`;
+  try {
+    await setDoc(doc(db, 'policies', policy.id), {
+      ...nextPolicy,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'policy_updated',
+    targetType: 'policy',
+    targetId: policy.id,
+    previousValue: `v${Math.max(1, policy.version - 1)}`,
+    newValue: `v${policy.version} - ${title}`,
+  });
+
+  await cachePolicy(nextPolicy);
+  await setLastSyncTime(new Date().toISOString());
+  return nextPolicy;
+}
+
+export async function fetchAllUsers(): Promise<UserProfile[]> {
+  if (!navigator.onLine) {
+    return getCachedUsersList();
+  }
+
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as UserProfile);
+    await cacheUsersList(list);
+    await setLastSyncTime(new Date().toISOString());
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpdateUser(
+  actor: UserProfile,
+  target: UserProfile,
+  changes: {
+    fullName?: string;
+    phone?: string;
+    address?: string;
+    role?: UserRole;
+    status?: UserStatus;
+    suspendedUntil?: string;
+    suspensionReason?: string;
+  }
+): Promise<UserProfile> {
+  const nextFullName = sanitizeString(
+    changes.fullName ?? target.fullName,
+    VALIDATION_LIMITS.NAME_MAX
+  );
+  const nextPhone = normalizePhoneNumber(changes.phone ?? target.phone);
+  const nextAddress = sanitizeString(
+    changes.address ?? target.address,
+    VALIDATION_LIMITS.ADDRESS_MAX
+  );
+  const err = validateUserInput({
+    fullName: nextFullName,
+    phone: nextPhone,
+    email: target.email,
+    address: nextAddress,
+  });
+  if (err) throw new Error(err);
+
+  const nextRole = changes.role ?? target.role;
+  const nextStatus = changes.status ?? target.status;
+  const nextSuspendedUntil = sanitizeString(changes.suspendedUntil ?? target.suspendedUntil, 40);
+  const nextReason = sanitizeString(
+    changes.suspensionReason ?? target.suspensionReason,
+    VALIDATION_LIMITS.REASON_MAX
+  );
+
+  const path = `users/${target.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', target.uid), {
+      fullName: nextFullName,
+      phone: nextPhone,
+      address: nextAddress,
+      role: nextRole,
+      status: nextStatus,
+      suspendedUntil: nextSuspendedUntil,
+      suspensionReason: nextReason,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType:
+      nextStatus !== target.status
+        ? `user_status_${nextStatus}`
+        : nextRole !== target.role
+        ? 'user_role_changed'
+        : 'user_updated',
+    targetType: 'user',
+    targetId: target.uid,
+    previousValue: JSON.stringify({
+      role: target.role,
+      status: target.status,
+      fullName: target.fullName,
+    }),
+    newValue: JSON.stringify({
+      role: nextRole,
+      status: nextStatus,
+      fullName: nextFullName,
+      suspendedUntil: nextSuspendedUntil,
+      reason: nextReason,
+    }),
+  });
+
+  return {
+    ...target,
+    fullName: nextFullName,
+    phone: nextPhone,
+    address: nextAddress,
+    role: nextRole,
+    status: nextStatus,
+    suspendedUntil: nextSuspendedUntil,
+    suspensionReason: nextReason,
+  };
+}
+
+export async function deleteUserAccount(actor: UserProfile, target: UserProfile): Promise<void> {
+  const path = `users/${target.uid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'users', target.uid));
+    if (target.role === 'moderator') {
+      batch.delete(doc(db, 'moderators', target.uid));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'user_deleted',
+    targetType: 'user',
+    targetId: target.uid,
+    previousValue: `${target.fullName} (${target.role})`,
+    newValue: 'deleted',
+  });
+}
+
+export async function fetchModerators(): Promise<ModeratorRecord[]> {
+  const path = 'moderators';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as ModeratorRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertModerator(
+  actor: UserProfile,
+  targetUser: UserProfile,
+  permissions: ModeratorPermission[],
+  status: 'active' | 'suspended_temp' | 'suspended_perm',
+  suspendedUntil = ''
+): Promise<ModeratorRecord> {
+  const existingMod = await fetchModeratorRecord(targetUser.uid);
+  const modPayload: Omit<ModeratorRecord, 'createdAt' | 'updatedAt'> = {
+    uid: targetUser.uid,
+    fullName: sanitizeString(targetUser.fullName, VALIDATION_LIMITS.NAME_MAX),
+    email: sanitizeString(targetUser.email, VALIDATION_LIMITS.EMAIL_MAX),
+    phone: sanitizeString(targetUser.phone, VALIDATION_LIMITS.PHONE_MAX),
+    permissions,
+    status,
+    suspendedUntil: sanitizeString(suspendedUntil, 40),
+    assignedBy: actor.uid,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'moderators', targetUser.uid), {
+      ...modPayload,
+      createdAt: existingMod?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'users', targetUser.uid), {
+      role: 'moderator',
+      status,
+      suspendedUntil: sanitizeString(suspendedUntil, 40),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `moderators/${targetUser.uid}`);
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: existingMod ? 'moderator_updated' : 'moderator_assigned',
+    targetType: 'moderator',
+    targetId: targetUser.uid,
+    previousValue: existingMod
+      ? JSON.stringify({ status: existingMod.status, permissions: existingMod.permissions })
+      : 'none',
+    newValue: JSON.stringify({ status, permissions }),
+  });
+
+  return modPayload;
+}
+
+export async function removeModerator(actor: UserProfile, mod: ModeratorRecord): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'moderators', mod.uid));
+    batch.update(doc(db, 'users', mod.uid), {
+      role: 'passenger',
+      status: 'active',
+      suspendedUntil: '',
+      suspensionReason: '',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `moderators/${mod.uid}`);
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'moderator_removed',
+    targetType: 'moderator',
+    targetId: mod.uid,
+    previousValue: JSON.stringify({ permissions: mod.permissions }),
+    newValue: 'demoted_to_passenger',
+  });
+}
+
+export async function fetchAuditLogs(): Promise<(AuditLogEntry & { id: string })[]> {
+  if (!navigator.onLine) {
+    return getCachedAuditLogs();
+  }
+
+  const path = 'audit_logs';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(80));
+    const snap = await getDocs(q);
+    const logs = snap.docs.map((d) => {
+      const data = d.data() as AuditLogEntry;
+      const ts = data.createdAt as { toDate?: () => Date } | undefined;
+      return {
+        ...data,
+        id: d.id,
+        createdAt: ts?.toDate ? ts.toDate().toISOString() : String(data.createdAt ?? ''),
+      };
+    });
+    await cacheAuditLogs(logs);
+    return logs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAppSettings(): Promise<AppSettings> {
+  if (!navigator.onLine) {
+    const cached = await getCachedAppSettings();
+    return cached ?? DEFAULT_APP_SETTINGS;
+  }
+
+  const path = 'app_settings/global';
+  try {
+    const snap = await getDoc(doc(db, 'app_settings', 'global'));
+    if (snap.exists()) {
+      const data = snap.data() as AppSettings;
+      await cacheAppSettings(data);
+      return data;
+    }
+    return DEFAULT_APP_SETTINGS;
+  } catch (_error) {
+    const cached = await getCachedAppSettings();
+    if (cached) return cached;
+    return DEFAULT_APP_SETTINGS;
+  }
+}
+
+export async function saveAppSettings(
+  actor: UserProfile,
+  settings: Omit<AppSettings, 'id' | 'updatedBy' | 'updatedAt'>
+): Promise<AppSettings> {
+  const payload: AppSettings = {
+    id: 'global',
+    cityDefault: sanitizeString(settings.cityDefault, 80) || 'عدن',
+    allowDriverSelfRegister: settings.allowDriverSelfRegister,
+    maintenanceMode: settings.maintenanceMode,
+    supportPhone: sanitizeString(settings.supportPhone, 20),
+    updatedBy: actor.uid,
+  };
+
+  try {
+    await setDoc(doc(db, 'app_settings', 'global'), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'app_settings/global');
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'app_settings_updated',
+    targetType: 'app_settings',
+    targetId: 'global',
+    previousValue: '',
+    newValue: JSON.stringify(payload),
+  });
+
+  await cacheAppSettings(payload);
+  return payload;
+}
+
+export async function processPendingSyncQueue(uid: string): Promise<{
+  syncedCount: number;
+  failedCount: number;
+}> {
+  if (!navigator.onLine) return { syncedCount: 0, failedCount: 0 };
+  const items = await getPendingOperations();
+  const myItems = items.filter((item) => item.uid === uid);
+  let syncedCount = 0;
+  let failedCount = 0;
+
+  for (const item of myItems) {
+    try {
+      if (item.type === 'update_profile') {
+        const updatePayload: Record<string, unknown> = {
+          fullName: item.payload.fullName,
+          phone: item.payload.phone,
+          address: item.payload.address,
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof item.payload.phoneVerified === 'boolean') {
+          updatePayload.phoneVerified = item.payload.phoneVerified;
+        }
+        await updateDoc(doc(db, 'users', uid), updatePayload);
+      } else if (item.type === 'accept_policy') {
+        await updateDoc(doc(db, 'users', uid), {
+          policyAcceptedVersion: item.payload.policyAcceptedVersion,
+          policyAcceptedAt: item.payload.policyAcceptedAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (item.type === 'sync_location') {
+        await setDoc(doc(db, 'user_locations', uid), {
+          uid,
+          role: item.payload.role,
+          lat: item.payload.lat,
+          lng: item.payload.lng,
+          accuracy: item.payload.accuracy,
+          source: item.payload.source,
+          sharingEnabled: item.payload.sharingEnabled,
+          areaId: item.payload.areaId,
+          areaName: item.payload.areaName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await removePendingOperation(item.id);
+      syncedCount += 1;
+    } catch (err) {
+      failedCount += 1;
+      await updatePendingOperationError(
+        item.id,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  if (syncedCount > 0) {
+    await setLastSyncTime(new Date().toISOString());
+  }
+
+  return { syncedCount, failedCount };
+}

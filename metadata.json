@@ -1,0 +1,6 @@
+{
+  "name": "على وين | Ala Wayn",
+  "description": "منصة ذكية للنقل والمواصلات داخل مدينة عدن لربط الركاب بسائقي الباصات والمركبات وتنظيم المشاوير.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,640 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'phone' ||
+        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
+        (request.auth.token.firebase.sign_in_provider == 'custom' && (request.auth.token.whatsappVerified == true || request.auth.token.phoneDirectVerified == true)) ||
+        (
+          request.auth.token.firebase.sign_in_provider == 'password' &&
+          request.auth.token.email is string &&
+          request.auth.token.email.matches('^phone_[0-9]{7,15}@phone\\.alawayn\\.app$')
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'eng.shayea@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+      );
+    }
+
+    function isActiveModerator() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/moderators/$(request.auth.uid))
+        && get(/databases/$(database)/documents/moderators/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function hasModPermission(perm) {
+      return isActiveModerator()
+        && perm in get(/databases/$(database)/documents/moderators/$(request.auth.uid)).data.permissions;
+    }
+
+    function isStaffUsersManager() {
+      return isSuperAdmin() || hasModPermission('manage_users');
+    }
+
+    function isStaffAuditReader() {
+      return isSuperAdmin() || hasModPermission('view_reports');
+    }
+
+    function isStaffPolicyManager() {
+      return isSuperAdmin() || hasModPermission('manage_policies');
+    }
+
+    function isStaffAreaManager() {
+      return isSuperAdmin() || hasModPermission('manage_areas');
+    }
+
+    function isStaffDriverManager() {
+      return isSuperAdmin() || hasModPermission('manage_drivers') || hasModPermission('approve_drivers');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'phone', 'email', 'address',
+          'role', 'status', 'suspendedUntil', 'suspensionReason',
+          'phoneVerified', 'authProvider', 'policyAcceptedVersion',
+          'policyAcceptedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'phone', 'email', 'address',
+          'role', 'status', 'suspendedUntil', 'suspensionReason',
+          'phoneVerified', 'authProvider', 'policyAcceptedVersion',
+          'policyAcceptedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 && data.phone.matches('^\\+?[0-9]{7,15}$')
+        && data.email is string && data.email.size() <= 120
+        && data.address is string && data.address.size() <= 200
+        && data.role in ['super_admin', 'moderator', 'driver', 'passenger']
+        && data.status in ['active', 'suspended_temp', 'suspended_perm', 'deleted']
+        && data.suspendedUntil is string && data.suspendedUntil.size() <= 40
+        && data.suspensionReason is string && data.suspensionReason.size() <= 300
+        && data.phoneVerified is bool
+        && data.authProvider in ['google', 'phone']
+        && data.policyAcceptedVersion is int && data.policyAcceptedVersion >= 0 && data.policyAcceptedVersion <= 1000
+        && data.policyAcceptedAt is string && data.policyAcceptedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModerator(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'phone', 'permissions',
+          'status', 'suspendedUntil', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'phone', 'permissions',
+          'status', 'suspendedUntil', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 20
+        && data.permissions is list && data.permissions.size() <= 12
+        && (data.permissions.size() == 0 || data.permissions[0] is string)
+        && data.permissions.hasOnly([
+          'manage_drivers', 'approve_drivers', 'manage_users',
+          'manage_areas', 'manage_pricing', 'review_complaints',
+          'send_notifications', 'review_reports', 'view_reports',
+          'manage_policies'
+        ])
+        && data.status in ['active', 'suspended_temp', 'suspended_perm']
+        && data.suspendedUntil is string && data.suspendedUntil.size() <= 40
+        && isValidId(data.assignedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPolicy(data) {
+      return data.keys().hasAll(['id', 'title', 'content', 'version', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'content', 'version', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 10 && data.content.size() <= 15000
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'actorRole', 'actionType',
+          'targetType', 'targetId', 'previousValue', 'newValue', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorName', 'actorRole', 'actionType',
+          'targetType', 'targetId', 'previousValue', 'newValue', 'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actorRole in ['super_admin', 'moderator', 'driver', 'passenger']
+        && data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 80
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 80
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.previousValue is string && data.previousValue.size() <= 2000
+        && data.newValue is string && data.newValue.size() <= 2000
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidAppSetting(data) {
+      return data.keys().hasAll([
+          'id', 'cityDefault', 'allowDriverSelfRegister',
+          'maintenanceMode', 'supportPhone', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cityDefault', 'allowDriverSelfRegister',
+          'maintenanceMode', 'supportPhone', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.cityDefault is string && data.cityDefault.size() >= 2 && data.cityDefault.size() <= 80
+        && data.allowDriverSelfRegister is bool
+        && data.maintenanceMode is bool
+        && data.supportPhone is string && data.supportPhone.size() <= 20
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Users collection (PII isolated to owner + authorized user-management staff)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaffUsersManager());
+      allow list: if isStaffUsersManager();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().role == 'passenger' && incoming().status == 'active')
+          || (request.auth.uid == userId && isBootstrapSuperAdmin() && incoming().role == 'super_admin' && incoming().status == 'active')
+          || isStaffUsersManager()
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            hasModPermission('manage_users')
+            && existing().role != 'super_admin'
+            && incoming().role in ['passenger', 'driver']
+          )
+          || (
+            hasModPermission('approve_drivers')
+            && existing().role in ['passenger', 'driver']
+            && incoming().role in ['passenger', 'driver']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && existing().status == 'active'
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().suspendedUntil == existing().suspendedUntil
+            && incoming().suspensionReason == existing().suspensionReason
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'email', 'address',
+              'phoneVerified', 'policyAcceptedVersion', 'policyAcceptedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isSuperAdmin() && userId != request.auth.uid;
+    }
+
+    // Moderators collection (strictly controlled by Super Admin)
+    match /moderators/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidModerator(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(userId));
+      allow update: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidModerator(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // Platform Usage & Privacy Policies
+    match /policies/{policyId} {
+      allow get: if isValidId(policyId) && isSignedIn();
+      allow list: if isStaffPolicyManager();
+      allow create, update: if isValidId(policyId)
+        && isStaffPolicyManager()
+        && isValidPolicy(incoming())
+        && incoming().id == policyId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Append-only Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isStaffAuditReader();
+      allow list: if isStaffAuditReader();
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidAuditLog(incoming())
+        && (
+          isSuperAdmin()
+          || isActiveModerator()
+          || (
+            incoming().targetType == 'user'
+            && incoming().targetId == request.auth.uid
+            && incoming().actorRole in ['passenger', 'driver']
+            && incoming().actionType in ['user_registered', 'policy_accepted', 'profile_updated']
+          )
+          || (
+            incoming().targetType == 'driver'
+            && incoming().targetId == request.auth.uid
+            && incoming().actorRole in ['passenger', 'driver']
+            && incoming().actionType in ['driver_application_submitted', 'driver_application_resubmitted']
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // Global App Settings
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(settingId)
+        && isSuperAdmin()
+        && isValidAppSetting(incoming())
+        && incoming().id == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    function isValidArea(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'nameEn', 'city', 'description',
+          'centerLat', 'centerLng', 'boundaryPoints', 'radiusMeters',
+          'color', 'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'nameEn', 'city', 'description',
+          'centerLat', 'centerLng', 'boundaryPoints', 'radiusMeters',
+          'color', 'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.nameEn is string && data.nameEn.size() <= 80
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.description is string && data.description.size() <= 300
+        && data.centerLat is number && data.centerLat >= -90 && data.centerLat <= 90
+        && data.centerLng is number && data.centerLng >= -180 && data.centerLng <= 180
+        && data.boundaryPoints is list && data.boundaryPoints.size() <= 30
+        && (data.boundaryPoints.size() == 0 || (data.boundaryPoints[0] is map && data.boundaryPoints[0].lat is number && data.boundaryPoints[0].lng is number))
+        && data.radiusMeters is number && data.radiusMeters >= 100 && data.radiusMeters <= 50000
+        && data.color is string && data.color.size() <= 20
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserLocation(data) {
+      return data.keys().hasAll([
+          'uid', 'role', 'lat', 'lng', 'accuracy',
+          'source', 'sharingEnabled', 'areaId', 'areaName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'role', 'lat', 'lng', 'accuracy',
+          'source', 'sharingEnabled', 'areaId', 'areaName', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.role in ['super_admin', 'moderator', 'driver', 'passenger']
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 50000
+        && data.source in ['gps', 'network', 'manual']
+        && data.sharingEnabled is bool
+        && data.areaId is string && data.areaId.size() <= 64
+        && data.areaName is string && data.areaName.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    // Aden City Districts & Boundaries (non-PII operational map data)
+    match /areas/{areaId} {
+      allow get, list: if isVerifiedUser();
+      allow create: if isValidId(areaId)
+        && isStaffAreaManager()
+        && isValidArea(incoming())
+        && incoming().id == areaId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(areaId)
+        && isStaffAreaManager()
+        && isValidArea(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(areaId) && isStaffAreaManager();
+    }
+
+    function isValidAreaPlace(data) {
+      return data.keys().hasAll([
+          'id', 'areaId', 'areaName', 'name', 'category', 'description',
+          'lat', 'lng', 'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'areaId', 'areaName', 'name', 'category', 'description',
+          'lat', 'lng', 'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.areaId)
+        && data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 80
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.category in ['branch', 'street', 'landmark', 'station']
+        && data.description is string && data.description.size() <= 250
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Sub-locations, branches, streets, and landmarks inside each Aden area
+    match /area_places/{placeId} {
+      allow get, list: if isVerifiedUser();
+      allow create: if isValidId(placeId)
+        && isStaffAreaManager()
+        && isValidAreaPlace(incoming())
+        && incoming().id == placeId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(placeId)
+        && isStaffAreaManager()
+        && isValidAreaPlace(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(placeId) && isStaffAreaManager();
+    }
+
+    // Private User/Driver GPS Locations with explicit sharing consent
+    match /user_locations/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin() || hasModPermission('manage_drivers'));
+      allow list: if isSuperAdmin() || hasModPermission('manage_drivers');
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserLocation(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'driverCode', 'fullName', 'phone', 'whatsappPhone',
+          'city', 'areaId', 'areaName', 'address', 'vehicleType', 'vehicleModel',
+          'vehicleColor', 'plateNumber', 'seatCapacity', 'routeAreaIds', 'routeSummary',
+          'approvalStatus', 'availabilityStatus', 'adminReviewNote', 'approvedBy',
+          'approvedAt', 'ratingAvg', 'ratingCount', 'tripsCount', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'driverCode', 'fullName', 'phone', 'whatsappPhone',
+          'city', 'areaId', 'areaName', 'address', 'vehicleType', 'vehicleModel',
+          'vehicleColor', 'plateNumber', 'seatCapacity', 'routeAreaIds', 'routeSummary',
+          'approvalStatus', 'availabilityStatus', 'adminReviewNote', 'approvedBy',
+          'approvedAt', 'ratingAvg', 'ratingCount', 'tripsCount', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.driverCode is string && data.driverCode.size() >= 3 && data.driverCode.size() <= 24
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 && data.phone.matches('^\\+?[0-9]{7,15}$')
+        && data.whatsappPhone is string && data.whatsappPhone.size() <= 20
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 64
+        && data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 80
+        && data.address is string && data.address.size() <= 200
+        && data.vehicleType in ['bus_micro', 'bus_coaster', 'van', 'taxi']
+        && data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 80
+        && data.vehicleColor is string && data.vehicleColor.size() <= 40
+        && data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 30
+        && data.seatCapacity is int && data.seatCapacity >= 1 && data.seatCapacity <= 60
+        && data.routeAreaIds is list && data.routeAreaIds.size() <= 15
+        && (data.routeAreaIds.size() == 0 || data.routeAreaIds[0] is string)
+        && data.routeSummary is string && data.routeSummary.size() >= 2 && data.routeSummary.size() <= 250
+        && data.approvalStatus in ['pending_review', 'needs_completion', 'approved', 'rejected']
+        && data.availabilityStatus in ['available', 'busy', 'offline']
+        && data.adminReviewNote is string && data.adminReviewNote.size() <= 400
+        && data.approvedBy is string && data.approvedBy.size() <= 128
+        && data.approvedAt is string && data.approvedAt.size() <= 40
+        && data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5
+        && data.ratingCount is int && data.ratingCount >= 0
+        && data.tripsCount is int && data.tripsCount >= 0
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriverDocument(data) {
+      return data.keys().hasAll([
+          'driverId', 'uid', 'idType', 'idNumber', 'fullNameOnId',
+          'birthDate', 'issuePlace', 'expiryDate', 'licenseNumber',
+          'idCardFrontData', 'vehiclePhotoData', 'ocrExtractedJson',
+          'ocrConfidence', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'driverId', 'uid', 'idType', 'idNumber', 'fullNameOnId',
+          'birthDate', 'issuePlace', 'expiryDate', 'licenseNumber',
+          'idCardFrontData', 'vehiclePhotoData', 'ocrExtractedJson',
+          'ocrConfidence', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.driverId)
+        && isValidId(data.uid)
+        && data.idType in ['national_id', 'passport', 'driver_license']
+        && data.idNumber is string && data.idNumber.size() >= 4 && data.idNumber.size() <= 40
+        && data.fullNameOnId is string && data.fullNameOnId.size() >= 2 && data.fullNameOnId.size() <= 120
+        && data.birthDate is string && data.birthDate.size() <= 30
+        && data.issuePlace is string && data.issuePlace.size() <= 80
+        && data.expiryDate is string && data.expiryDate.size() <= 30
+        && data.licenseNumber is string && data.licenseNumber.size() <= 40
+        && data.idCardFrontData is string && data.idCardFrontData.size() <= 300000
+        && data.vehiclePhotoData is string && data.vehiclePhotoData.size() <= 300000
+        && data.ocrExtractedJson is string && data.ocrExtractedJson.size() <= 2000
+        && data.ocrConfidence in ['high', 'medium', 'low', 'manual']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Operational Driver & Vehicle Profiles (unapproved apps isolated to applicant & staff)
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && isVerifiedUser() && (
+        existing().approvalStatus == 'approved'
+        || existing().uid == request.auth.uid
+        || isStaffDriverManager()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.approvalStatus == 'approved'
+        || resource.data.uid == request.auth.uid
+        || isStaffDriverManager()
+      );
+
+      allow create: if isValidId(driverId)
+        && isVerifiedUser()
+        && isValidDriver(incoming())
+        && incoming().id == driverId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            driverId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && incoming().createdBy == request.auth.uid
+            && incoming().approvalStatus == 'pending_review'
+            && incoming().isActive == false
+            && incoming().approvedBy == ''
+            && incoming().ratingCount == 0
+            && incoming().tripsCount == 0
+          )
+          || isStaffDriverManager()
+        );
+
+      allow update: if isValidId(driverId)
+        && isVerifiedUser()
+        && isValidDriver(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaffDriverManager()
+          || (
+            existing().uid == request.auth.uid
+            && existing().approvalStatus in ['pending_review', 'needs_completion']
+            && incoming().approvalStatus == 'pending_review'
+            && incoming().isActive == false
+            && incoming().driverCode == existing().driverCode
+            && incoming().approvedBy == existing().approvedBy
+            && incoming().approvedAt == existing().approvedAt
+            && incoming().ratingAvg == existing().ratingAvg
+            && incoming().ratingCount == existing().ratingCount
+            && incoming().tripsCount == existing().tripsCount
+          )
+          || (
+            existing().uid == request.auth.uid
+            && existing().approvalStatus == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'availabilityStatus', 'routeAreaIds', 'routeSummary', 'whatsappPhone', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(driverId) && isStaffDriverManager();
+    }
+
+    // Restricted KYC National ID Cards & OCR Records (NEVER accessible to passengers)
+    match /driver_documents/{driverId} {
+      allow get: if isValidId(driverId) && (isOwner(driverId) || isStaffDriverManager());
+      allow list: if isStaffDriverManager();
+
+      allow create: if isValidId(driverId)
+        && isVerifiedUser()
+        && isValidDriverDocument(incoming())
+        && incoming().driverId == driverId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(driverId) && incoming().uid == request.auth.uid)
+          || isStaffDriverManager()
+        );
+
+      allow update: if isValidId(driverId)
+        && isVerifiedUser()
+        && isValidDriverDocument(incoming())
+        && incoming().driverId == existing().driverId
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaffDriverManager()
+          || (
+            isOwner(driverId)
+            && (
+              !exists(/databases/$(database)/documents/drivers/$(driverId))
+              || get(/databases/$(database)/documents/drivers/$(driverId)).data.approvalStatus in ['pending_review', 'needs_completion']
+            )
+          )
+        );
+
+      allow delete: if isValidId(driverId) && isStaffDriverManager();
+    }
+  }
+}

@@ -1,0 +1,395 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered user account in Ala Wayn (Passenger, Driver, Moderator, or Super Admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^\\+?[0-9]{7,15}$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator", "driver", "passenger"] },
+        "status": { "type": "string", "enum": ["active", "suspended_temp", "suspended_perm", "deleted"] },
+        "suspendedUntil": { "type": "string", "maxLength": 40 },
+        "suspensionReason": { "type": "string", "maxLength": 300 },
+        "phoneVerified": { "type": "boolean" },
+        "authProvider": { "type": "string", "enum": ["google", "phone"] },
+        "policyAcceptedVersion": { "type": "integer" },
+        "policyAcceptedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "phone",
+        "email",
+        "address",
+        "role",
+        "status",
+        "suspendedUntil",
+        "suspensionReason",
+        "phoneVerified",
+        "authProvider",
+        "policyAcceptedVersion",
+        "policyAcceptedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Moderator": {
+      "title": "Moderator",
+      "description": "Delegated administrator with granular permissions managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "permissions": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "suspended_temp", "suspended_perm"] },
+        "suspendedUntil": { "type": "string", "maxLength": 40 },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "phone", "permissions", "status", "suspendedUntil", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "Policy": {
+      "title": "Policy",
+      "description": "Platform usage terms and privacy policies managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "content": { "type": "string", "minLength": 10, "maxLength": 15000 },
+        "version": { "type": "integer" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "content", "version", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and account audit trail.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "moderator", "driver", "passenger"] },
+        "actionType": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "previousValue": { "type": "string", "maxLength": 2000 },
+        "newValue": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "actionType", "targetType", "targetId", "previousValue", "newValue", "createdAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Global platform configuration controlled by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cityDefault": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "allowDriverSelfRegister": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "supportPhone": { "type": "string", "maxLength": 20 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cityDefault", "allowDriverSelfRegister", "maintenanceMode", "supportPhone", "updatedBy", "updatedAt"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Transit driver and vehicle profile with approval workflow and unique driverCode.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverCode": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^\\+?[0-9]{7,15}$" },
+        "whatsappPhone": { "type": "string", "maxLength": 20 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "areaName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "vehicleType": { "type": "string", "enum": ["bus_micro", "bus_coaster", "van", "taxi"] },
+        "vehicleModel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "vehicleColor": { "type": "string", "maxLength": 40 },
+        "plateNumber": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "seatCapacity": { "type": "integer" },
+        "routeAreaIds": { "type": "array" },
+        "routeSummary": { "type": "string", "minLength": 2, "maxLength": 250 },
+        "approvalStatus": { "type": "string", "enum": ["pending_review", "needs_completion", "approved", "rejected"] },
+        "availabilityStatus": { "type": "string", "enum": ["available", "busy", "offline"] },
+        "adminReviewNote": { "type": "string", "maxLength": 400 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "maxLength": 40 },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "tripsCount": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "uid", "driverCode", "fullName", "phone", "whatsappPhone",
+        "city", "areaId", "areaName", "address", "vehicleType", "vehicleModel",
+        "vehicleColor", "plateNumber", "seatCapacity", "routeAreaIds", "routeSummary",
+        "approvalStatus", "availabilityStatus", "adminReviewNote", "approvedBy",
+        "approvedAt", "ratingAvg", "ratingCount", "tripsCount", "isActive",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "DriverDocument": {
+      "title": "DriverDocument",
+      "description": "Restricted PII identity verification records (National ID / License OCR and compressed photo).",
+      "type": "object",
+      "properties": {
+        "driverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idType": { "type": "string", "enum": ["national_id", "passport", "driver_license"] },
+        "idNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "fullNameOnId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "birthDate": { "type": "string", "maxLength": 30 },
+        "issuePlace": { "type": "string", "maxLength": 80 },
+        "expiryDate": { "type": "string", "maxLength": 30 },
+        "licenseNumber": { "type": "string", "maxLength": 40 },
+        "idCardFrontData": { "type": "string", "maxLength": 300000 },
+        "vehiclePhotoData": { "type": "string", "maxLength": 300000 },
+        "ocrExtractedJson": { "type": "string", "maxLength": 2000 },
+        "ocrConfidence": { "type": "string", "enum": ["high", "medium", "low", "manual"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "driverId", "uid", "idType", "idNumber", "fullNameOnId",
+        "birthDate", "issuePlace", "expiryDate", "licenseNumber",
+        "idCardFrontData", "vehiclePhotoData", "ocrExtractedJson",
+        "ocrConfidence", "createdAt", "updatedAt"
+      ]
+    },
+    "Area": {
+      "title": "Area",
+      "description": "Aden city district and geographic boundaries (Phase 2).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nameEn": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 300 },
+        "centerLat": { "type": "number" },
+        "centerLng": { "type": "number" },
+        "boundaryPoints": { "type": "array" },
+        "radiusMeters": { "type": "number" },
+        "color": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "nameEn", "city", "description",
+        "centerLat", "centerLng", "boundaryPoints", "radiusMeters",
+        "color", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "AreaPlace": {
+      "title": "AreaPlace",
+      "description": "Sub-areas, branches, streets, roundabouts, and landmarks inside an Aden area.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["branch", "street", "landmark", "station"] },
+        "description": { "type": "string", "maxLength": 250 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "areaId", "areaName", "name", "category", "description",
+        "lat", "lng", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "UserLocation": {
+      "title": "UserLocation",
+      "description": "User/Driver live or last-known GPS coordinates with explicit sharing consent.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["super_admin", "moderator", "driver", "passenger"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "source": { "type": "string", "enum": ["gps", "network", "manual"] },
+        "sharingEnabled": { "type": "boolean" },
+        "areaId": { "type": "string", "maxLength": 64 },
+        "areaName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "lat", "lng", "accuracy", "source", "sharingEnabled", "areaId", "areaName", "updatedAt"]
+    },
+    "Route": {
+      "title": "Route",
+      "description": "Standard bus/vehicle corridor across Aden areas (Phase 4).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" }
+      }
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Confirmed and active passenger trip record (Phase 5).",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string" }
+      }
+    },
+    "TripRequest": {
+      "title": "TripRequest",
+      "description": "Mutual-confirmation trip request between passenger and driver (Phase 5).",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string" }
+      }
+    },
+    "TripSchedule": {
+      "title": "TripSchedule",
+      "description": "Server-triggered scheduled future trip (Phase 6).",
+      "type": "object",
+      "properties": {
+        "scheduledAt": { "type": "string" }
+      }
+    },
+    "Pricing": {
+      "title": "Pricing",
+      "description": "Admin-defined area-to-area and vehicle-type fare table (Phase 5).",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number" }
+      }
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "Post-trip driver and app rating (Phase 7).",
+      "type": "object",
+      "properties": {
+        "driverStars": { "type": "integer" },
+        "appStars": { "type": "integer" }
+      }
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Passenger complaint or violation report (Phase 7).",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string" }
+      }
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "In-app chat thread between participants (Phase 6).",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" }
+      }
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message with delivery/read status and media reference (Phase 6).",
+      "type": "object",
+      "properties": {
+        "body": { "type": "string" }
+      }
+    },
+    "Attachment": {
+      "title": "Attachment",
+      "description": "Chat or complaint media attachment metadata (Phase 6).",
+      "type": "object",
+      "properties": {
+        "mimeType": { "type": "string" }
+      }
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app and push notification record (Phase 6).",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" }
+      }
+    },
+    "Permission": {
+      "title": "Permission",
+      "description": "Catalog of granular moderator permissions.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" }
+      }
+    },
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "Device push registration token for PWA notifications (Phase 6).",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Authenticated user profiles with strict owner and authorized admin/moderator access."
+    },
+    "/moderators/{userId}": {
+      "schema": { "$ref": "#/entities/Moderator" },
+      "description": "Moderator records and granular permissions controlled exclusively by Super Admin."
+    },
+    "/policies/{policyId}": {
+      "schema": { "$ref": "#/entities/Policy" },
+      "description": "Usage and privacy policies readable by verified users and editable by Super Admin."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for administrative and security-critical actions."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Global application settings managed by Super Admin."
+    },
+    "/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/Area" },
+      "description": "Aden city districts with coordinates and polygon boundaries managed by Admin."
+    },
+    "/area_places/{placeId}": {
+      "schema": { "$ref": "#/entities/AreaPlace" },
+      "description": "Sub-locations, branches, streets, and landmarks inside each Aden area."
+    },
+    "/user_locations/{userId}": {
+      "schema": { "$ref": "#/entities/UserLocation" },
+      "description": "Private live or last-known GPS coordinates with sharing consent."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Driver and vehicle operational profiles with approval workflow."
+    },
+    "/driver_documents/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverDocument" },
+      "description": "Restricted identity verification documents readable only by applicant and authorized driver approval staff."
+    }
+  }
+}

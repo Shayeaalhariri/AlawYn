@@ -1631,7 +1631,10 @@ service cloud.firestore {
     match /conversations/{conversationId} {
       allow get: if isValidId(conversationId)
         && isVerifiedUser()
-        && request.auth.uid in existing().participantUids;
+        && (
+          (resource != null && request.auth.uid in resource.data.participantUids)
+          || (resource == null && conversationId.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$') && request.auth.uid in conversationId.split('__'))
+        );
       allow list: if isVerifiedUser()
         && request.auth.uid in resource.data.participantUids;
 
@@ -1668,8 +1671,16 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isValidId(conversationId)
           && isVerifiedUser()
-          && exists(/databases/$(database)/documents/conversations/$(conversationId))
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+          && (
+            (
+              exists(/databases/$(database)/documents/conversations/$(conversationId))
+              && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+            )
+            || (
+              conversationId.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$')
+              && request.auth.uid in conversationId.split('__')
+            )
+          );
 
         allow create: if isValidId(conversationId)
           && isValidId(messageId)
@@ -1684,9 +1695,23 @@ service cloud.firestore {
           && incoming().readAt == ''
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/conversations/$(conversationId))
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
-          && incoming().recipientUid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+          && (
+            (
+              exists(/databases/$(database)/documents/conversations/$(conversationId))
+              && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+              && incoming().recipientUid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+            )
+            || (
+              existsAfter(/databases/$(database)/documents/conversations/$(conversationId))
+              && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+              && incoming().recipientUid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+            )
+            || (
+              conversationId.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$')
+              && request.auth.uid in conversationId.split('__')
+              && incoming().recipientUid in conversationId.split('__')
+            )
+          );
 
         allow update: if isValidId(conversationId)
           && isValidId(messageId)

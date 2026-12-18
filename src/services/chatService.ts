@@ -405,8 +405,15 @@ export async function getOrCreateConversation(
 
   const convRef = doc(db, 'conversations', conversationId);
   try {
-    const existingSnap = await getDoc(convRef);
-    if (existingSnap.exists()) {
+    let existingSnap = null;
+    try {
+      existingSnap = await getDoc(convRef);
+    } catch {
+      // If doc does not exist or getDoc threw before doc creation, proceed to setDoc
+      existingSnap = null;
+    }
+
+    if (existingSnap && existingSnap.exists()) {
       const conv = normalizeConversationDoc(
         existingSnap.data() as Record<string, unknown>,
         existingSnap.id
@@ -428,13 +435,13 @@ export async function getOrCreateConversation(
       passengerName: ensureMinLength(input.passengerName, 2, 'راكب على وين', 100),
       driverUid: input.driverUid,
       driverName: ensureMinLength(input.driverName, 2, 'سائق معتمد', 100),
-      driverId: input.driverId,
+      driverId: ensureMinLength(input.driverId || input.driverUid, 1, input.driverUid, 128),
       driverCode: ensureMinLength(input.driverCode, 2, 'DRV', 24),
       tripId: sanitizeString(input.tripId || '', 128),
       lastMessagePreview: 'بدأت محادثة جديدة',
       lastMessageType: 'text',
       lastSenderUid: auth.currentUser.uid,
-      lastMessageAt: nowIso,
+      lastMessageAt: nowIso.slice(0, 40),
       unreadByPassenger: 0,
       unreadByDriver: 0,
       isReported: false,
@@ -564,10 +571,12 @@ export async function sendChatMessage(params: {
   const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
 
+  const currentAuthUid = auth.currentUser?.uid || sender.uid;
+
   const messagePayload: Omit<ChatMessageRecord, 'createdAt' | 'updatedAt'> = {
     id: msgId,
     conversationId: conversation.id,
-    senderUid: sender.uid,
+    senderUid: currentAuthUid,
     senderName: ensureMinLength(sender.fullName, 2, 'مستخدم على وين', 100),
     recipientUid,
     type,
@@ -587,7 +596,7 @@ export async function sendChatMessage(params: {
       ? `🎤 رسالة صوتية (${audioDurationSec || 1} ث)`
       : cleanBody.slice(0, 140);
 
-  const isSenderPassenger = sender.uid === conversation.passengerUid;
+  const isSenderPassenger = currentAuthUid === conversation.passengerUid;
   const nextUnreadPassenger = isSenderPassenger
     ? clampUnread(conversation.unreadByPassenger)
     : clampUnread(clampUnread(conversation.unreadByPassenger) + 1);
@@ -605,8 +614,8 @@ export async function sendChatMessage(params: {
       ...conversation,
       lastMessagePreview: sanitizeString(previewText, 200),
       lastMessageType: type,
-      lastSenderUid: sender.uid,
-      lastMessageAt: nowIso,
+      lastSenderUid: currentAuthUid,
+      lastMessageAt: nowIso.slice(0, 40),
       unreadByPassenger: nextUnreadPassenger,
       unreadByDriver: nextUnreadDriver,
       updatedAt: nowIso,
@@ -617,13 +626,13 @@ export async function sendChatMessage(params: {
     await enqueueOfflineOperation({
       clientRequestId: `chat_msg_${msgId}`,
       type: 'send_chat_message',
-      uid: sender.uid,
+      uid: currentAuthUid,
       titleAr: `إرسال رسالة في المحادثة`,
       payload: {
         message: messagePayload,
         conversation: cleanConv,
         previewText: sanitizeString(previewText, 200),
-        lastMessageAt: nowIso,
+        lastMessageAt: nowIso.slice(0, 40),
         unreadByPassenger: nextUnreadPassenger,
         unreadByDriver: nextUnreadDriver,
       },
@@ -641,17 +650,25 @@ export async function sendChatMessage(params: {
 
   try {
     const convRef = doc(db, 'conversations', conversation.id);
-    const convSnap = await getDoc(convRef);
-    if (!convSnap.exists()) {
+    let convExists = false;
+    try {
+      const convSnap = await getDoc(convRef);
+      convExists = convSnap.exists();
+    } catch {
+      convExists = false;
+    }
+
+    if (!convExists) {
       const { createdAt: _c, updatedAt: _u, ...cleanConv } = conversation;
       await setDoc(convRef, {
         ...cleanConv,
         passengerName: ensureMinLength(cleanConv.passengerName, 2, 'راكب على وين', 100),
         driverName: ensureMinLength(cleanConv.driverName, 2, 'سائق معتمد', 100),
         driverCode: ensureMinLength(cleanConv.driverCode, 2, 'DRV', 24),
+        driverId: ensureMinLength(cleanConv.driverId || cleanConv.driverUid, 1, cleanConv.driverUid, 128),
         lastMessagePreview: sanitizeString(previewText, 200),
         lastMessageType: type,
-        lastSenderUid: sender.uid,
+        lastSenderUid: auth.currentUser.uid,
         lastMessageAt: nowIso.slice(0, 40),
         unreadByPassenger: nextUnreadPassenger,
         unreadByDriver: nextUnreadDriver,
@@ -670,8 +687,8 @@ export async function sendChatMessage(params: {
     batch.update(convRef, {
       lastMessagePreview: sanitizeString(previewText, 200),
       lastMessageType: type,
-      lastSenderUid: sender.uid,
-      lastMessageAt: nowIso,
+      lastSenderUid: auth.currentUser.uid,
+      lastMessageAt: nowIso.slice(0, 40),
       unreadByPassenger: nextUnreadPassenger,
       unreadByDriver: nextUnreadDriver,
       updatedAt: serverTimestamp(),

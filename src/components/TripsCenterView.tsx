@@ -204,13 +204,17 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
   }, [activeTab, isStaffViewer, isFirebaseAuthenticated]);
 
   const handleAvailabilityChange = async (status: DriverAvailabilityStatus) => {
-    if (!myDriverRecord || !isOnline || !isFirebaseAuthenticated) return;
+    if (!myDriverRecord) return;
     setTogglingAvail(true);
     setErrorMsg(null);
     try {
       const updated = await toggleDriverAvailability(myDriverRecord, status);
       onDriverUpdated?.(updated);
-      setSuccessMsg(`تم تحديث حالتك التشغيلية إلى: ${DRIVER_AVAILABILITY_LABELS[status]}`);
+      setSuccessMsg(
+        !isOnline || !isFirebaseAuthenticated
+          ? `تم حفظ حالتك (${DRIVER_AVAILABILITY_LABELS[status]}) محلياً وستُزامَن تلقائياً عند عودة الاتصال.`
+          : `تم تحديث حالتك التشغيلية إلى: ${DRIVER_AVAILABILITY_LABELS[status]}`
+      );
     } catch (err) {
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تحديث حالة التوفر.'));
     } finally {
@@ -828,7 +832,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                 <button
                   key={st}
                   type="button"
-                  disabled={togglingAvail || !isOnline || !isFirebaseAuthenticated}
+                  disabled={togglingAvail}
                   onClick={() => handleAvailabilityChange(st)}
                   className={`min-h-[38px] rounded-xl px-3.5 py-2 font-bold transition-colors disabled:opacity-50 ${
                     myDriverRecord.availabilityStatus === st

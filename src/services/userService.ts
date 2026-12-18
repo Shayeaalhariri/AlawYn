@@ -22,6 +22,8 @@ import {
   enqueueOfflineOperation,
   getCachedAppSettings,
   getCachedAuditLogs,
+  getCachedDriverLocationsList,
+  getCachedDriversList,
   getCachedPolicy,
   getCachedUsersList,
   getPendingOperations,
@@ -30,6 +32,10 @@ import {
   saveRememberedLoginHint,
   setLastSyncTime,
   updatePendingOperationError,
+  upsertCachedConversation,
+  upsertCachedDriver,
+  upsertCachedDriverLocation,
+  upsertCachedMessage,
 } from '../lib/offlineDb';
 import {
   type AppSettings,
@@ -1117,13 +1123,32 @@ export async function saveAppSettings(
   return payload;
 }
 
-export async function processPendingSyncQueue(uid: string): Promise<{
+function ensureReplayMinLen(
+  val: unknown,
+  minLen: number,
+  fallback: string,
+  maxLen: number
+): string {
+  const clean = sanitizeString(String(val ?? ''), maxLen);
+  return clean.length >= minLen ? clean : fallback;
+}
+
+function clampReplayInt(val: unknown, min = 0, max = 10000): number {
+  const n = Math.trunc(Number(val) || 0);
+  return Math.max(min, Math.min(max, n));
+}
+
+const inFlightSyncByUid = new Map<string, Promise<{ syncedCount: number; failedCount: number }>>();
+
+async function executePendingSyncQueue(uid: string): Promise<{
   syncedCount: number;
   failedCount: number;
 }> {
   if (!navigator.onLine || !auth.currentUser) return { syncedCount: 0, failedCount: 0 };
   const items = await getPendingOperations();
-  const myItems = items.filter((item) => item.uid === uid);
+  const myItems = items
+    .filter((item) => item.uid === uid)
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   let syncedCount = 0;
   let failedCount = 0;
 
@@ -1241,35 +1266,47 @@ export async function processPendingSyncQueue(uid: string): Promise<{
           accuracy: item.payload.accuracy,
           source: item.payload.source,
           sharingEnabled: item.payload.sharingEnabled,
-          areaId: item.payload.areaId,
-          areaName: item.payload.areaName,
+          areaId: sanitizeString(String(item.payload.areaId ?? ''), 64),
+          areaName: sanitizeString(String(item.payload.areaName ?? ''), 80),
           updatedAt: serverTimestamp(),
         });
       } else if (item.type === 'sync_driver_location') {
-        const driverId = String(item.payload.driverId ?? '');
+        const driverId = sanitizeString(String(item.payload.driverId ?? ''), 128);
         if (!driverId) throw new Error('معرّف السائق مفقود في طابور الموقع.');
+        const rawSource = String(item.payload.source ?? 'gps');
+        const safeSource = rawSource === 'manual' || rawSource === 'cached' ? rawSource : 'gps';
+        const rawAvail = String(item.payload.availabilityStatus ?? 'available');
+        const safeAvail =
+          rawAvail === 'busy' || rawAvail === 'offline' ? rawAvail : 'available';
         await setDoc(doc(db, 'driver_locations', driverId), {
           driverId,
-          uid: String(item.payload.uid ?? uid),
-          driverCode: String(item.payload.driverCode ?? ''),
+          uid: auth.currentUser.uid,
+          driverCode: ensureReplayMinLen(item.payload.driverCode, 3, 'DRV', 24),
           lat: Number(item.payload.lat ?? 12.7855),
           lng: Number(item.payload.lng ?? 45.0187),
-          accuracy: Number(item.payload.accuracy ?? 0),
-          source: String(item.payload.source ?? 'gps'),
+          accuracy: clampReplayInt(item.payload.accuracy, 0, 50000),
+          source: safeSource,
           sharingEnabled: Boolean(item.payload.sharingEnabled),
-          areaId: String(item.payload.areaId ?? ''),
-          areaName: String(item.payload.areaName ?? ''),
-          availabilityStatus: String(item.payload.availabilityStatus ?? 'available'),
+          areaId: sanitizeString(String(item.payload.areaId ?? ''), 64),
+          areaName: sanitizeString(String(item.payload.areaName ?? ''), 80),
+          availabilityStatus: safeAvail,
           updatedAt: serverTimestamp(),
         });
       } else if (item.type === 'update_driver_availability') {
-        const driverId = String(item.payload.driverId ?? '');
-        const availabilityStatus = String(item.payload.availabilityStatus ?? 'available');
+        const driverId = sanitizeString(String(item.payload.driverId ?? ''), 128);
+        const rawAvail = String(item.payload.availabilityStatus ?? 'available');
+        const availabilityStatus =
+          rawAvail === 'busy' || rawAvail === 'offline' ? rawAvail : 'available';
         if (!driverId) throw new Error('معرّف السائق مفقود.');
         await updateDoc(doc(db, 'drivers', driverId), {
           availabilityStatus,
           updatedAt: serverTimestamp(),
         });
+        const cachedDrivers = await getCachedDriversList().catch(() => []);
+        const matchedDriver = cachedDrivers.find((d) => d.id === driverId);
+        if (matchedDriver) {
+          await upsertCachedDriver({ ...matchedDriver, availabilityStatus }).catch(() => {});
+        }
         const locRef = doc(db, 'driver_locations', driverId);
         const locSnap = await getDoc(locRef);
         if (locSnap.exists()) {
@@ -1278,17 +1315,26 @@ export async function processPendingSyncQueue(uid: string): Promise<{
             updatedAt: serverTimestamp(),
           });
         }
+        const cachedLocs = await getCachedDriverLocationsList().catch(() => []);
+        const matchedLoc = cachedLocs.find((l) => l.driverId === driverId);
+        if (matchedLoc) {
+          await upsertCachedDriverLocation({
+            ...matchedLoc,
+            availabilityStatus,
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
       } else if (item.type === 'mark_notification_read') {
-        const notificationId = String(item.payload.notificationId ?? '');
+        const notificationId = sanitizeString(String(item.payload.notificationId ?? ''), 128);
         if (notificationId) {
           await updateDoc(doc(db, 'notifications', notificationId), {
             isRead: true,
-            readAt: String(item.payload.readAt ?? new Date().toISOString()),
+            readAt: sanitizeString(String(item.payload.readAt ?? new Date().toISOString()), 40),
             updatedAt: serverTimestamp(),
           });
         }
       } else if (item.type === 'create_trip_request') {
-        const reqId = String(item.payload.id ?? item.clientRequestId);
+        const reqId = sanitizeString(String(item.payload.id ?? item.clientRequestId), 128);
         const reqRef = doc(db, 'trip_requests', reqId);
         const existingSnap = await getDoc(reqRef);
         if (!existingSnap.exists()) {
@@ -1299,18 +1345,27 @@ export async function processPendingSyncQueue(uid: string): Promise<{
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          const driverUid = String(item.payload.driverUid ?? '');
+          const driverUid = sanitizeString(String(item.payload.driverUid ?? ''), 128);
           if (driverUid) {
             const notifId = `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+            const pName = ensureReplayMinLen(item.payload.passengerName, 1, 'راكب', 100);
+            const originLbl = sanitizeString(String(item.payload.originLabel ?? ''), 140) || 'عدن';
+            const destLbl = sanitizeString(String(item.payload.destinationLabel ?? ''), 140) || 'عدن';
+            const notifBody = ensureReplayMinLen(
+              `طلب ${pName} مشواراً من ${originLbl} إلى ${destLbl}.`,
+              2,
+              'لديك طلب مشوار جديد بانتظار المراجعة.',
+              500
+            );
             await setDoc(doc(db, 'notifications', notifId), {
               id: notifId,
               recipientUid: driverUid,
               recipientRole: 'driver',
               senderUid: auth.currentUser.uid,
-              senderName: String(item.payload.passengerName ?? 'راكب'),
+              senderName: pName,
               type: 'trip_request_new',
               title: 'طلب مشوار جديد بانتظارك',
-              body: `طلب ${String(item.payload.passengerName ?? 'راكب')} مشواراً من ${String(item.payload.originLabel ?? '')} إلى ${String(item.payload.destinationLabel ?? '')}.`,
+              body: notifBody,
               targetSection: 'trips',
               targetEntityId: reqId,
               isRead: false,
@@ -1369,51 +1424,222 @@ export async function processPendingSyncQueue(uid: string): Promise<{
           });
         }
       } else if (item.type === 'create_conversation') {
-        const convId = String(item.payload.id ?? '');
+        const convId = sanitizeString(String(item.payload.id ?? ''), 128);
         if (convId) {
           const convRef = doc(db, 'conversations', convId);
           const convSnap = await getDoc(convRef);
           if (!convSnap.exists()) {
+            const rawMsgType = String(item.payload.lastMessageType ?? 'text');
+            const safeMsgType: 'text' | 'image' | 'audio' =
+              rawMsgType === 'image' ? 'image' : rawMsgType === 'audio' ? 'audio' : 'text';
+            const cleanConvDoc = {
+              id: convId,
+              participantUids: Array.isArray(item.payload.participantUids)
+                ? item.payload.participantUids.map(String).slice(0, 2)
+                : [String(item.payload.passengerUid ?? ''), String(item.payload.driverUid ?? '')].sort(),
+              passengerUid: sanitizeString(String(item.payload.passengerUid ?? ''), 128),
+              passengerName: ensureReplayMinLen(item.payload.passengerName, 2, 'راكب على وين', 100),
+              driverUid: sanitizeString(String(item.payload.driverUid ?? ''), 128),
+              driverName: ensureReplayMinLen(item.payload.driverName, 2, 'سائق معتمد', 100),
+              driverId: sanitizeString(String(item.payload.driverId ?? ''), 128),
+              driverCode: ensureReplayMinLen(item.payload.driverCode, 2, 'DRV', 24),
+              tripId: sanitizeString(String(item.payload.tripId ?? ''), 128),
+              lastMessagePreview: sanitizeString(
+                String(item.payload.lastMessagePreview ?? 'بدأت محادثة جديدة'),
+                200
+              ),
+              lastMessageType: safeMsgType,
+              lastSenderUid: sanitizeString(
+                String(item.payload.lastSenderUid ?? auth.currentUser.uid),
+                128
+              ),
+              lastMessageAt: sanitizeString(
+                String(item.payload.lastMessageAt ?? new Date().toISOString()),
+                40
+              ),
+              unreadByPassenger: 0,
+              unreadByDriver: 0,
+              isReported: false,
+            };
             await setDoc(convRef, {
-              ...item.payload,
+              ...cleanConvDoc,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            const nowIso = new Date().toISOString();
+            await upsertCachedConversation({
+              ...cleanConvDoc,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            }).catch(() => {});
           }
         }
       } else if (item.type === 'send_chat_message') {
         const msg = (item.payload.message || {}) as Record<string, unknown>;
         const conv = (item.payload.conversation || {}) as Record<string, unknown>;
-        const convId = String(msg.conversationId ?? conv.id ?? '');
-        const msgId = String(msg.id ?? '');
+        const convId = sanitizeString(String(msg.conversationId ?? conv.id ?? ''), 128);
+        const msgId = sanitizeString(String(msg.id ?? ''), 128);
         if (convId && msgId) {
           const convRef = doc(db, 'conversations', convId);
-          const convSnap = await getDoc(convRef);
-          const batch = writeBatch(db);
+          let convSnap = await getDoc(convRef);
+          const nowIso = new Date().toISOString();
+
+          const rawType = String(msg.type ?? 'text');
+          const safeType: 'text' | 'image' | 'audio' =
+            rawType === 'image' || rawType === 'audio' ? rawType : 'text';
+          const safePreview = sanitizeString(String(item.payload.previewText ?? msg.body ?? ''), 200);
+          const safeLastMsgAt = sanitizeString(
+            String(item.payload.lastMessageAt ?? nowIso),
+            40
+          );
+
           if (!convSnap.exists() && conv.id) {
-            batch.set(convRef, {
-              ...conv,
+            const pUid = sanitizeString(String(conv.passengerUid ?? ''), 128);
+            const dUid = sanitizeString(String(conv.driverUid ?? ''), 128);
+            await setDoc(convRef, {
+              id: convId,
+              participantUids: Array.isArray(conv.participantUids)
+                ? conv.participantUids.map(String).slice(0, 2)
+                : [pUid, dUid].sort(),
+              passengerUid: pUid,
+              passengerName: ensureReplayMinLen(conv.passengerName, 2, 'راكب على وين', 100),
+              driverUid: dUid,
+              driverName: ensureReplayMinLen(conv.driverName, 2, 'سائق معتمد', 100),
+              driverId: sanitizeString(String(conv.driverId ?? dUid), 128),
+              driverCode: ensureReplayMinLen(conv.driverCode, 2, 'DRV', 24),
+              tripId: sanitizeString(String(conv.tripId ?? ''), 128),
+              lastMessagePreview: safePreview || 'بدأت محادثة جديدة',
+              lastMessageType: safeType,
+              lastSenderUid: auth.currentUser.uid,
+              lastMessageAt: safeLastMsgAt,
+              unreadByPassenger: 0,
+              unreadByDriver: 0,
+              isReported: false,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
-          } else {
+            convSnap = await getDoc(convRef);
+          }
+
+          const msgRef = doc(db, 'conversations', convId, 'messages', msgId);
+          const msgSnap = await getDoc(msgRef);
+
+          if (!msgSnap.exists()) {
+            const serverConv = convSnap.exists()
+              ? (convSnap.data() as Record<string, unknown>)
+              : conv;
+            const passengerUid = sanitizeString(
+              String(serverConv.passengerUid ?? conv.passengerUid ?? ''),
+              128
+            );
+            const driverUid = sanitizeString(
+              String(serverConv.driverUid ?? conv.driverUid ?? ''),
+              128
+            );
+            const senderIsPassenger = auth.currentUser.uid === passengerUid;
+            const currentUnreadPass = clampReplayInt(serverConv.unreadByPassenger);
+            const currentUnreadDrv = clampReplayInt(serverConv.unreadByDriver);
+            const nextUnreadPass = senderIsPassenger
+              ? currentUnreadPass
+              : clampReplayInt(currentUnreadPass + 1);
+            const nextUnreadDrv = senderIsPassenger
+              ? clampReplayInt(currentUnreadDrv + 1)
+              : currentUnreadDrv;
+
+            const recipientUid = sanitizeString(
+              String(msg.recipientUid ?? (senderIsPassenger ? driverUid : passengerUid)),
+              128
+            );
+            const safeSenderName = ensureReplayMinLen(msg.senderName, 2, 'مستخدم على وين', 100);
+            const safeMsgPayload = {
+              id: msgId,
+              conversationId: convId,
+              senderUid: auth.currentUser.uid,
+              senderName: safeSenderName,
+              recipientUid,
+              type: safeType,
+              body: sanitizeString(String(msg.body ?? ''), 2000),
+              mediaDataUrl: String(msg.mediaDataUrl ?? '').trim().slice(0, 295000),
+              mediaMimeType: sanitizeString(String(msg.mediaMimeType ?? ''), 60),
+              audioDurationSec: clampReplayInt(msg.audioDurationSec, 0, 180),
+              status: 'sent' as const,
+              deliveredAt: '',
+              readAt: '',
+            };
+
+            const batch = writeBatch(db);
             batch.update(convRef, {
-              lastMessagePreview: String(item.payload.previewText ?? ''),
-              lastMessageType: String(msg.type ?? 'text'),
+              lastMessagePreview: safePreview,
+              lastMessageType: safeType,
               lastSenderUid: auth.currentUser.uid,
-              lastMessageAt: String(item.payload.lastMessageAt ?? new Date().toISOString()),
-              unreadByPassenger: Number(item.payload.unreadByPassenger ?? 0),
-              unreadByDriver: Number(item.payload.unreadByDriver ?? 0),
+              lastMessageAt: safeLastMsgAt,
+              unreadByPassenger: nextUnreadPass,
+              unreadByDriver: nextUnreadDrv,
               updatedAt: serverTimestamp(),
             });
+            batch.set(msgRef, {
+              ...safeMsgPayload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            await batch.commit();
+
+            await upsertCachedMessage({
+              ...safeMsgPayload,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            }).catch(() => {});
+
+            await upsertCachedConversation({
+              id: convId,
+              participantUids: Array.isArray(serverConv.participantUids)
+                ? serverConv.participantUids.map(String).slice(0, 2)
+                : [passengerUid, driverUid].sort(),
+              passengerUid,
+              passengerName: ensureReplayMinLen(serverConv.passengerName, 2, 'راكب على وين', 100),
+              driverUid,
+              driverName: ensureReplayMinLen(serverConv.driverName, 2, 'سائق معتمد', 100),
+              driverId: sanitizeString(String(serverConv.driverId ?? driverUid), 128),
+              driverCode: ensureReplayMinLen(serverConv.driverCode, 2, 'DRV', 24),
+              tripId: sanitizeString(String(serverConv.tripId ?? ''), 128),
+              lastMessagePreview: safePreview,
+              lastMessageType: safeType,
+              lastSenderUid: auth.currentUser.uid,
+              lastMessageAt: safeLastMsgAt,
+              unreadByPassenger: nextUnreadPass,
+              unreadByDriver: nextUnreadDrv,
+              isReported: Boolean(serverConv.isReported),
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            }).catch(() => {});
+
+            if (recipientUid && recipientUid !== auth.currentUser.uid) {
+              const notifId = `ntf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+              const safeNotifBody =
+                safePreview.length >= 2
+                  ? safePreview
+                  : safePreview.length === 1
+                  ? `رسالة: ${safePreview}`
+                  : 'لديك رسالة جديدة في المحادثة';
+              await setDoc(doc(db, 'notifications', notifId), {
+                id: notifId,
+                recipientUid,
+                recipientRole: senderIsPassenger ? 'driver' : 'passenger',
+                senderUid: auth.currentUser.uid,
+                senderName: safeSenderName,
+                type: 'chat_message',
+                title: sanitizeString(`رسالة جديدة من ${safeSenderName}`, 120),
+                body: sanitizeString(safeNotifBody, 500),
+                targetSection: 'chat',
+                targetEntityId: convId,
+                isRead: false,
+                readAt: '',
+                isBroadcast: false,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
           }
-          batch.set(doc(db, 'conversations', convId, 'messages', msgId), {
-            ...msg,
-            senderUid: auth.currentUser.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          await batch.commit();
         }
       }
       await removePendingOperation(item.id);
@@ -1429,7 +1655,30 @@ export async function processPendingSyncQueue(uid: string): Promise<{
 
   if (syncedCount > 0) {
     await setLastSyncTime(new Date().toISOString());
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('alawayn:conversations-changed'));
+      window.dispatchEvent(new Event('alawayn:messages-changed'));
+      window.dispatchEvent(new Event('alawayn:sync-completed'));
+    }
   }
 
   return { syncedCount, failedCount };
 }
+
+export async function processPendingSyncQueue(uid: string): Promise<{
+  syncedCount: number;
+  failedCount: number;
+}> {
+  if (!navigator.onLine || !auth.currentUser) return { syncedCount: 0, failedCount: 0 };
+  const existing = inFlightSyncByUid.get(uid);
+  if (existing) return existing;
+
+  const promise = executePendingSyncQueue(uid).finally(() => {
+    if (inFlightSyncByUid.get(uid) === promise) {
+      inFlightSyncByUid.delete(uid);
+    }
+  });
+  inFlightSyncByUid.set(uid, promise);
+  return promise;
+}
+

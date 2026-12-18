@@ -306,6 +306,7 @@ function AppContent() {
         driverName: driver.fullName,
         driverId: driver.id,
         driverCode: driver.driverCode,
+        actorUid: profile.uid,
       });
       setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
       setActiveConversationId(conv.id);
@@ -324,12 +325,15 @@ function AppContent() {
       driverCode: string;
       tripId?: string;
     }) => {
-      const conv = await getOrCreateConversation(target);
+      const conv = await getOrCreateConversation({
+        ...target,
+        actorUid: profile?.uid,
+      });
       setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
       setActiveConversationId(conv.id);
       setActiveSection('chat');
     },
-    []
+    [profile?.uid]
   );
 
   const handleScheduleWithDriver = useCallback((driver: DriverRecord) => {

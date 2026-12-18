@@ -146,53 +146,102 @@ export function subscribeMyNotifications(
     return () => {};
   }
 
-  const channels = [user.uid, 'broadcast_all', roleChannel];
-  const q = query(
+  const qDirect = query(
     collection(db, 'notifications'),
-    where('recipientUid', 'in', channels),
-    limit(100)
+    where('recipientUid', '==', user.uid),
+    limit(80)
+  );
+  const qBroadcast = query(
+    collection(db, 'notifications'),
+    where('isBroadcast', '==', true),
+    limit(50)
   );
 
-  return onSnapshot(
-    q,
+  let directList: NotificationRecord[] = [];
+  let broadcastList: NotificationRecord[] = [];
+
+  const emitMerged = () => {
+    const readBroadcasts = getLocalBroadcastReadIds(user.uid);
+    const mergedMap = new Map<string, NotificationRecord>();
+    for (const item of directList) {
+      mergedMap.set(item.id, item);
+    }
+    for (const item of broadcastList) {
+      if (item.recipientUid === 'broadcast_all' || item.recipientUid === roleChannel) {
+        mergedMap.set(item.id, {
+          ...item,
+          isRead: item.isRead || readBroadcasts.has(item.id),
+        });
+      }
+    }
+    const merged = sortNotificationsDesc(Array.from(mergedMap.values()));
+    cacheNotificationsList(merged).catch(() => {});
+    onData(merged);
+  };
+
+  const emitCachedFallback = (error: unknown) => {
+    getCachedNotificationsList()
+      .then((cached) => {
+        const readBroadcasts = getLocalBroadcastReadIds(user.uid);
+        const filtered = cached.filter(
+          (n) =>
+            n.recipientUid === user.uid ||
+            n.recipientUid === 'broadcast_all' ||
+            n.recipientUid === roleChannel
+        );
+        onData(
+          sortNotificationsDesc(
+            filtered.map((n) => ({
+              ...n,
+              isRead: n.isRead || (n.isBroadcast && readBroadcasts.has(n.id)),
+            }))
+          )
+        );
+      })
+      .catch(() => {});
+    if (onError) onError(error);
+  };
+
+  const unsubDirect = onSnapshot(
+    qDirect,
     (snap) => {
       const readBroadcasts = getLocalBroadcastReadIds(user.uid);
-      const list = sortNotificationsDesc(
-        snap.docs.map((d) =>
-          normalizeNotificationDoc(
-            d.data() as Record<string, unknown>,
-            d.id,
-            user.uid,
-            readBroadcasts
-          )
+      directList = snap.docs.map((d) =>
+        normalizeNotificationDoc(
+          d.data() as Record<string, unknown>,
+          d.id,
+          user.uid,
+          readBroadcasts
         )
       );
-      cacheNotificationsList(list).catch(() => {});
-      onData(list);
+      emitMerged();
+    },
+    emitCachedFallback
+  );
+
+  const unsubBroadcast = onSnapshot(
+    qBroadcast,
+    (snap) => {
+      const readBroadcasts = getLocalBroadcastReadIds(user.uid);
+      broadcastList = snap.docs.map((d) =>
+        normalizeNotificationDoc(
+          d.data() as Record<string, unknown>,
+          d.id,
+          user.uid,
+          readBroadcasts
+        )
+      );
+      emitMerged();
     },
     (error) => {
-      getCachedNotificationsList()
-        .then((cached) => {
-          const readBroadcasts = getLocalBroadcastReadIds(user.uid);
-          const filtered = cached.filter(
-            (n) =>
-              n.recipientUid === user.uid ||
-              n.recipientUid === 'broadcast_all' ||
-              n.recipientUid === roleChannel
-          );
-          onData(
-            sortNotificationsDesc(
-              filtered.map((n) => ({
-                ...n,
-                isRead: n.isRead || (n.isBroadcast && readBroadcasts.has(n.id)),
-              }))
-            )
-          );
-        })
-        .catch(() => {});
       if (onError) onError(error);
     }
   );
+
+  return () => {
+    unsubDirect();
+    unsubBroadcast();
+  };
 }
 
 export interface CreateAppNotificationInput {
@@ -211,6 +260,16 @@ export async function createAppNotification(input: CreateAppNotificationInput): 
   if (!navigator.onLine || !auth.currentUser) return;
   if (!input.recipientUid || !input.senderUid) return;
 
+  const cleanTitle = sanitizeString(input.title, 120);
+  const cleanBody = sanitizeString(input.body, 500);
+  const safeTitle = cleanTitle.length >= 2 ? cleanTitle : 'إشعار على وين';
+  const safeBody =
+    cleanBody.length >= 2
+      ? cleanBody
+      : cleanBody.length === 1
+      ? `رسالة: ${cleanBody}`
+      : 'لديك إشعار جديد في منصة على وين';
+
   const id = `ntf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const record: Omit<NotificationRecord, 'createdAt' | 'updatedAt'> = {
     id,
@@ -219,8 +278,8 @@ export async function createAppNotification(input: CreateAppNotificationInput): 
     senderUid: sanitizeString(input.senderUid, 128),
     senderName: sanitizeString(input.senderName, 100) || 'منصة على وين',
     type: input.type,
-    title: sanitizeString(input.title, 120),
-    body: sanitizeString(input.body, 500),
+    title: safeTitle,
+    body: safeBody,
     targetSection: sanitizeString(input.targetSection || 'notifications', 40),
     targetEntityId: sanitizeString(input.targetEntityId || '', 128),
     isRead: false,

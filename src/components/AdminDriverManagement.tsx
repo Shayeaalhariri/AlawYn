@@ -237,7 +237,9 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
     setModalError(null);
     setModalOcrNotes(null);
     setFeedback(null);
-    if (navigator.onLine && usersList.length === 0) {
+    const canReadUsers =
+      currentUser.role === 'super_admin' || perms.includes('manage_users');
+    if (navigator.onLine && canReadUsers && usersList.length === 0) {
       fetchAllUsers().then(setUsersList).catch(() => {});
     }
 

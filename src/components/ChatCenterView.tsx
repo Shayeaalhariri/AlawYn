@@ -153,6 +153,8 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [activeConversationId, conversations]
   );
+  const activeConvRef = useRef<ConversationRecord | null>(activeConv);
+  activeConvRef.current = activeConv;
 
   useEffect(() => {
     if (!activeConversationId && conversations.length > 0 && window.innerWidth >= 1024) {
@@ -160,17 +162,28 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     }
   }, [activeConversationId, conversations, onSelectConversation]);
 
+  const activeConvId = activeConv?.id ?? null;
+
   useEffect(() => {
-    if (!activeConv) {
+    if (!activeConvId) {
       setMessages([]);
       return;
     }
-    const unsub = subscribeConversationMessages(activeConv.id, (list) => {
-      setMessages(list);
-      void markConversationMessagesRead(activeConv, user.uid, list);
-    });
+    const unsub = subscribeConversationMessages(
+      activeConvId,
+      (list) => {
+        setMessages(list);
+        const latestConv = activeConvRef.current;
+        if (latestConv && latestConv.id === activeConvId) {
+          void markConversationMessagesRead(latestConv, user.uid, list);
+        }
+      },
+      (err) => {
+        console.warn('Conversation messages listener notice:', err);
+      }
+    );
     return () => unsub();
-  }, [activeConv, user.uid]);
+  }, [activeConvId, user.uid]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

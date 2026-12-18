@@ -307,16 +307,16 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
   const handleAvailabilityChange = async (nextAvail: DriverAvailabilityStatus) => {
     if (!existingDriver || !isApproved) return;
-    if (!isOnline) {
-      setErrorMsg('يتطلب تغيير حالة التوفر اتصالاً بالإنترنت.');
-      return;
-    }
     setTogglingAvailability(true);
     setErrorMsg(null);
     try {
       const updated = await toggleDriverAvailability(existingDriver, nextAvail);
       onDriverSaved(updated);
-      setFeedback(`تم تحديث حالتك إلى: ${DRIVER_AVAILABILITY_LABELS[nextAvail]}`);
+      setFeedback(
+        !isOnline
+          ? `تم حفظ حالتك (${DRIVER_AVAILABILITY_LABELS[nextAvail]}) محلياً وستُزامَن تلقائياً عند عودة الإنترنت.`
+          : `تم تحديث حالتك إلى: ${DRIVER_AVAILABILITY_LABELS[nextAvail]}`
+      );
     } catch (err) {
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تغيير حالة التوفر.'));
     } finally {

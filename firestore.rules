@@ -819,7 +819,15 @@ service cloud.firestore {
         && isValidDriverLocation(incoming())
         && incoming().driverId == driverId
         && incoming().uid == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffDriverManager()
+          || (
+            exists(/databases/$(database)/documents/drivers/$(driverId))
+            && get(/databases/$(database)/documents/drivers/$(driverId)).data.approvalStatus == 'approved'
+            && get(/databases/$(database)/documents/drivers/$(driverId)).data.uid == request.auth.uid
+          )
+        );
 
       allow delete: if isValidId(driverId) && (
         isStaffDriverManager()
@@ -1478,10 +1486,18 @@ service cloud.firestore {
         && incoming().isRead == false
         && incoming().readAt == ''
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffNotificationSender()
+          || (
+            incoming().isBroadcast == false
+            && !(incoming().recipientUid in ['broadcast_all', 'broadcast_drivers', 'broadcast_passengers', 'broadcast_staff'])
+          )
+        );
 
       allow update: if isValidId(notificationId)
         && isVerifiedUser()
+        && isValidNotification(incoming())
         && incoming().id == existing().id
         && incoming().recipientUid == existing().recipientUid
         && incoming().senderUid == existing().senderUid
@@ -1613,6 +1629,7 @@ service cloud.firestore {
 
       allow update: if isValidId(conversationId)
         && isVerifiedUser()
+        && isValidConversation(incoming())
         && incoming().id == existing().id
         && incoming().participantUids == existing().participantUids
         && incoming().passengerUid == existing().passengerUid

@@ -18,6 +18,7 @@ import {
   enqueueOfflineOperation,
   getCachedDriversList,
   setLastSyncTime,
+  upsertCachedDriver,
 } from '../lib/offlineDb';
 import type {
   DriverApprovalStatus,
@@ -704,6 +705,12 @@ export async function toggleDriverAvailability(
   driver: DriverRecord,
   availabilityStatus: DriverAvailabilityStatus
 ): Promise<DriverRecord> {
+  const updatedDriver: DriverRecord = {
+    ...driver,
+    availabilityStatus,
+  };
+  await upsertCachedDriver(updatedDriver).catch(() => {});
+
   if (!navigator.onLine || !auth.currentUser) {
     await enqueueOfflineOperation(
       {
@@ -718,10 +725,7 @@ export async function toggleDriverAvailability(
       },
       { replaceExisting: true }
     );
-    return {
-      ...driver,
-      availabilityStatus,
-    };
+    return updatedDriver;
   }
 
   const path = `drivers/${driver.id}`;
@@ -736,10 +740,7 @@ export async function toggleDriverAvailability(
 
   void updateDriverLocationAvailability(driver.id, availabilityStatus);
 
-  return {
-    ...driver,
-    availabilityStatus,
-  };
+  return updatedDriver;
 }
 
 export async function deleteDriverRecord(actor: UserProfile, driver: DriverRecord): Promise<void> {

@@ -20,6 +20,7 @@ import {
   enqueueOfflineOperation,
   getCachedConversationsList,
   getCachedMessagesList,
+  getPendingOperations,
   upsertCachedConversation,
   upsertCachedMessage,
 } from '../lib/offlineDb';
@@ -41,6 +42,16 @@ function parseTimestampField(val: unknown): string {
   }
   if (typeof val === 'string') return val;
   return '';
+}
+
+function ensureMinLength(value: string, minLen: number, fallback: string, maxLen: number): string {
+  const clean = sanitizeString(value, maxLen);
+  return clean.length >= minLen ? clean : fallback;
+}
+
+function clampUnread(value: unknown): number {
+  const n = Math.trunc(Number(value) || 0);
+  return Math.max(0, Math.min(10000, n));
 }
 
 export function buildConversationId(uidA: string, uidB: string): string {
@@ -90,28 +101,87 @@ export function subscribeMyConversations(
     emitCached();
     const handler = () => emitCached();
     window.addEventListener('alawayn:conversations-changed', handler);
-    return () => window.removeEventListener('alawayn:conversations-changed', handler);
+    window.addEventListener('alawayn:sync-completed', handler);
+    return () => {
+      window.removeEventListener('alawayn:conversations-changed', handler);
+      window.removeEventListener('alawayn:sync-completed', handler);
+    };
   }
+
+  let latestServerList: ConversationRecord[] = [];
+  let hasServerSnapshot = false;
+
+  const emitMergedWithPending = async () => {
+    const [pendingOps, cached] = await Promise.all([
+      getPendingOperations().catch(() => []),
+      getCachedConversationsList().catch(() => []),
+    ]);
+    const pendingConvIds = new Set<string>();
+    for (const op of pendingOps) {
+      if (op.uid !== uid) continue;
+      if (op.type === 'create_conversation') {
+        const cid = String(op.payload.id ?? '');
+        if (cid) pendingConvIds.add(cid);
+      } else if (op.type === 'send_chat_message') {
+        const msg = (op.payload.message || {}) as Record<string, unknown>;
+        const conv = (op.payload.conversation || {}) as Record<string, unknown>;
+        const cid = String(msg.conversationId ?? conv.id ?? '');
+        if (cid) pendingConvIds.add(cid);
+      }
+    }
+
+    const mergedMap = new Map<string, ConversationRecord>();
+    for (const item of latestServerList) {
+      mergedMap.set(item.id, item);
+    }
+    for (const c of cached) {
+      if (!c.participantUids.includes(uid)) continue;
+      if (pendingConvIds.has(c.id) && !mergedMap.has(c.id)) {
+        mergedMap.set(c.id, c);
+      }
+    }
+    const merged = sortDesc(Array.from(mergedMap.values()));
+    if (merged.length > 0 || hasServerSnapshot) {
+      cacheConversationsList(merged).catch(() => {});
+      onData(merged);
+    }
+  };
 
   const q = query(
     collection(db, 'conversations'),
     where('participantUids', 'array-contains', uid),
     limit(60)
   );
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snap) => {
-      const list = sortDesc(
-        snap.docs.map((d) => normalizeConversationDoc(d.data() as Record<string, unknown>, d.id))
+      hasServerSnapshot = true;
+      latestServerList = snap.docs.map((d) =>
+        normalizeConversationDoc(d.data() as Record<string, unknown>, d.id)
       );
-      cacheConversationsList(list).catch(() => {});
-      onData(list);
+      void emitMergedWithPending();
     },
     (error) => {
       emitCached();
       if (onError) onError(error);
     }
   );
+
+  const changeHandler = () => {
+    if (hasServerSnapshot) {
+      void emitMergedWithPending();
+    } else {
+      emitCached();
+    }
+  };
+  window.addEventListener('alawayn:conversations-changed', changeHandler);
+  window.addEventListener('alawayn:sync-completed', changeHandler);
+
+  return () => {
+    unsub();
+    window.removeEventListener('alawayn:conversations-changed', changeHandler);
+    window.removeEventListener('alawayn:sync-completed', changeHandler);
+  };
 }
 
 export function subscribeConversationMessages(
@@ -136,28 +206,125 @@ export function subscribeConversationMessages(
     emitCached();
     const handler = () => emitCached();
     window.addEventListener('alawayn:messages-changed', handler);
-    return () => window.removeEventListener('alawayn:messages-changed', handler);
+    window.addEventListener('alawayn:sync-completed', handler);
+    return () => {
+      window.removeEventListener('alawayn:messages-changed', handler);
+      window.removeEventListener('alawayn:sync-completed', handler);
+    };
   }
 
-  const q = query(
-    collection(db, 'conversations', conversationId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(150)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) =>
-        normalizeMessageDoc(d.data() as Record<string, unknown>, d.id)
-      );
-      cacheMessagesList(list).catch(() => {});
-      onData(list);
-    },
-    (error) => {
-      emitCached();
-      if (onError) onError(error);
+  let disposed = false;
+  let unsubSnapshot: (() => void) | null = null;
+  let latestServerList: ChatMessageRecord[] = [];
+  let hasServerSnapshot = false;
+  let waitingForParentSync = false;
+
+  const emitMergedWithPending = async () => {
+    if (disposed) return;
+    const [pendingOps, cached] = await Promise.all([
+      getPendingOperations().catch(() => []),
+      getCachedMessagesList(conversationId).catch(() => []),
+    ]);
+    const pendingMsgIds = new Set<string>();
+    for (const op of pendingOps) {
+      if (op.type === 'send_chat_message') {
+        const msg = (op.payload.message || {}) as Record<string, unknown>;
+        if (String(msg.conversationId ?? '') === conversationId && msg.id) {
+          pendingMsgIds.add(String(msg.id));
+        }
+      }
     }
-  );
+
+    const mergedMap = new Map<string, ChatMessageRecord>();
+    for (const item of latestServerList) {
+      mergedMap.set(item.id, item);
+    }
+    for (const item of cached) {
+      if (pendingMsgIds.has(item.id) && !mergedMap.has(item.id)) {
+        mergedMap.set(item.id, item);
+      }
+    }
+    const merged = sortAsc(Array.from(mergedMap.values()));
+    if (hasServerSnapshot || merged.length > 0) {
+      cacheMessagesList(merged).catch(() => {});
+      onData(merged);
+    }
+  };
+
+  const attachSnapshot = () => {
+    if (disposed) return;
+    if (unsubSnapshot) {
+      unsubSnapshot();
+      unsubSnapshot = null;
+    }
+    waitingForParentSync = false;
+    const q = query(
+      collection(db, 'conversations', conversationId, 'messages'),
+      orderBy('createdAt', 'asc'),
+      limit(150)
+    );
+    unsubSnapshot = onSnapshot(
+      q,
+      (snap) => {
+        if (disposed) return;
+        hasServerSnapshot = true;
+        latestServerList = snap.docs.map((d) =>
+          normalizeMessageDoc(d.data() as Record<string, unknown>, d.id)
+        );
+        void emitMergedWithPending();
+      },
+      (error) => {
+        if (disposed) return;
+        const code =
+          typeof (error as { code?: unknown } | null)?.code === 'string'
+            ? String((error as { code?: string }).code).toLowerCase()
+            : '';
+        if (code.includes('permission-denied')) {
+          waitingForParentSync = true;
+        }
+        emitCached();
+        if (onError) onError(error);
+      }
+    );
+  };
+
+  attachSnapshot();
+
+  const onMessagesChanged = () => {
+    if (disposed) return;
+    if (hasServerSnapshot) {
+      void emitMergedWithPending();
+    } else {
+      emitCached();
+    }
+  };
+
+  const onSyncCompleted = () => {
+    if (disposed) return;
+    if (waitingForParentSync && navigator.onLine && auth.currentUser) {
+      getDoc(doc(db, 'conversations', conversationId))
+        .then((snap) => {
+          if (!disposed && snap.exists()) {
+            attachSnapshot();
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    if (hasServerSnapshot) {
+      void emitMergedWithPending();
+    }
+  };
+
+  window.addEventListener('alawayn:messages-changed', onMessagesChanged);
+  window.addEventListener('alawayn:sync-completed', onSyncCompleted);
+
+  return () => {
+    disposed = true;
+    if (unsubSnapshot) unsubSnapshot();
+    window.removeEventListener('alawayn:messages-changed', onMessagesChanged);
+    window.removeEventListener('alawayn:sync-completed', onSyncCompleted);
+  };
 }
 
 export interface OpenConversationInput {
@@ -168,6 +335,7 @@ export interface OpenConversationInput {
   driverId: string;
   driverCode: string;
   tripId?: string;
+  actorUid?: string;
 }
 
 export async function getOrCreateConversation(
@@ -180,6 +348,7 @@ export async function getOrCreateConversation(
   const conversationId = buildConversationId(input.passengerUid, input.driverUid);
   const participants = [input.passengerUid, input.driverUid].sort();
   const nowIso = new Date().toISOString();
+  const actorUid = input.actorUid || auth.currentUser?.uid || input.passengerUid;
 
   const buildLocalConv = (existing?: ConversationRecord | null): ConversationRecord => {
     if (existing) {
@@ -191,15 +360,15 @@ export async function getOrCreateConversation(
       id: conversationId,
       participantUids: participants,
       passengerUid: input.passengerUid,
-      passengerName: sanitizeString(input.passengerName, 100) || 'راكب',
+      passengerName: ensureMinLength(input.passengerName, 2, 'راكب على وين', 100),
       driverUid: input.driverUid,
-      driverName: sanitizeString(input.driverName, 100) || 'سائق',
+      driverName: ensureMinLength(input.driverName, 2, 'سائق معتمد', 100),
       driverId: input.driverId,
-      driverCode: sanitizeString(input.driverCode, 24) || 'DRV',
+      driverCode: ensureMinLength(input.driverCode, 2, 'DRV', 24),
       tripId: sanitizeString(input.tripId || '', 128),
       lastMessagePreview: 'بدأت محادثة جديدة',
       lastMessageType: 'text',
-      lastSenderUid: auth.currentUser?.uid || input.passengerUid,
+      lastSenderUid: actorUid,
       lastMessageAt: nowIso,
       unreadByPassenger: 0,
       unreadByDriver: 0,
@@ -215,16 +384,13 @@ export async function getOrCreateConversation(
     const conv = buildLocalConv(existing);
     await upsertCachedConversation(conv).catch(() => {});
     if (!existing) {
+      const { createdAt: _c, updatedAt: _u, ...cleanConv } = conv;
       await enqueueOfflineOperation({
         clientRequestId: `conv_${conversationId}`,
         type: 'create_conversation',
-        uid: input.passengerUid,
+        uid: actorUid,
         titleAr: `فتح محادثة مع ${conv.driverName}`,
-        payload: {
-          ...conv,
-          createdAt: undefined,
-          updatedAt: undefined,
-        },
+        payload: cleanConv,
       }).catch(() => {});
     }
     if (typeof window !== 'undefined') {
@@ -259,11 +425,11 @@ export async function getOrCreateConversation(
       id: conversationId,
       participantUids: participants,
       passengerUid: input.passengerUid,
-      passengerName: sanitizeString(input.passengerName, 100) || 'راكب',
+      passengerName: ensureMinLength(input.passengerName, 2, 'راكب على وين', 100),
       driverUid: input.driverUid,
-      driverName: sanitizeString(input.driverName, 100) || 'سائق',
+      driverName: ensureMinLength(input.driverName, 2, 'سائق معتمد', 100),
       driverId: input.driverId,
-      driverCode: sanitizeString(input.driverCode, 24) || 'DRV',
+      driverCode: ensureMinLength(input.driverCode, 2, 'DRV', 24),
       tripId: sanitizeString(input.tripId || '', 128),
       lastMessagePreview: 'بدأت محادثة جديدة',
       lastMessageType: 'text',
@@ -402,7 +568,7 @@ export async function sendChatMessage(params: {
     id: msgId,
     conversationId: conversation.id,
     senderUid: sender.uid,
-    senderName: sanitizeString(sender.fullName, 100) || 'مستخدم',
+    senderName: ensureMinLength(sender.fullName, 2, 'مستخدم على وين', 100),
     recipientUid,
     type,
     body: cleanBody,
@@ -423,11 +589,11 @@ export async function sendChatMessage(params: {
 
   const isSenderPassenger = sender.uid === conversation.passengerUid;
   const nextUnreadPassenger = isSenderPassenger
-    ? conversation.unreadByPassenger
-    : Math.min(999, (conversation.unreadByPassenger || 0) + 1);
+    ? clampUnread(conversation.unreadByPassenger)
+    : clampUnread(clampUnread(conversation.unreadByPassenger) + 1);
   const nextUnreadDriver = isSenderPassenger
-    ? Math.min(999, (conversation.unreadByDriver || 0) + 1)
-    : conversation.unreadByDriver;
+    ? clampUnread(clampUnread(conversation.unreadByDriver) + 1)
+    : clampUnread(conversation.unreadByDriver);
 
   const saveLocalAndQueue = async () => {
     const localMsg: ChatMessageRecord = {
@@ -445,6 +611,7 @@ export async function sendChatMessage(params: {
       unreadByDriver: nextUnreadDriver,
       updatedAt: nowIso,
     };
+    const { createdAt: _c, updatedAt: _u, ...cleanConv } = conversation;
     await upsertCachedMessage(localMsg).catch(() => {});
     await upsertCachedConversation(updatedConv).catch(() => {});
     await enqueueOfflineOperation({
@@ -454,11 +621,7 @@ export async function sendChatMessage(params: {
       titleAr: `إرسال رسالة في المحادثة`,
       payload: {
         message: messagePayload,
-        conversation: {
-          ...conversation,
-          createdAt: undefined,
-          updatedAt: undefined,
-        },
+        conversation: cleanConv,
         previewText: sanitizeString(previewText, 200),
         lastMessageAt: nowIso,
         unreadByPassenger: nextUnreadPassenger,
@@ -477,13 +640,34 @@ export async function sendChatMessage(params: {
   }
 
   try {
+    const convRef = doc(db, 'conversations', conversation.id);
+    const convSnap = await getDoc(convRef);
+    if (!convSnap.exists()) {
+      const { createdAt: _c, updatedAt: _u, ...cleanConv } = conversation;
+      await setDoc(convRef, {
+        ...cleanConv,
+        passengerName: ensureMinLength(cleanConv.passengerName, 2, 'راكب على وين', 100),
+        driverName: ensureMinLength(cleanConv.driverName, 2, 'سائق معتمد', 100),
+        driverCode: ensureMinLength(cleanConv.driverCode, 2, 'DRV', 24),
+        lastMessagePreview: sanitizeString(previewText, 200),
+        lastMessageType: type,
+        lastSenderUid: sender.uid,
+        lastMessageAt: nowIso.slice(0, 40),
+        unreadByPassenger: nextUnreadPassenger,
+        unreadByDriver: nextUnreadDriver,
+        isReported: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'conversations', conversation.id, 'messages', msgId), {
       ...messagePayload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'conversations', conversation.id), {
+    batch.update(convRef, {
       lastMessagePreview: sanitizeString(previewText, 200),
       lastMessageType: type,
       lastSenderUid: sender.uid,
@@ -495,7 +679,20 @@ export async function sendChatMessage(params: {
     await batch.commit();
     await upsertCachedMessage({ ...messagePayload, createdAt: nowIso, updatedAt: nowIso }).catch(() => {});
   } catch (error) {
-    console.warn('Queueing chat message offline after Firestore fallback:', error);
+    const errCode =
+      typeof (error as { code?: unknown } | null)?.code === 'string'
+        ? String((error as { code?: string }).code).toLowerCase()
+        : '';
+    const errMsg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+    const isPermissionOrValidation =
+      errCode.includes('permission-denied') ||
+      errCode.includes('invalid-argument') ||
+      errMsg.includes('permission-denied') ||
+      errMsg.includes('missing or insufficient permissions');
+    if (isPermissionOrValidation && navigator.onLine) {
+      handleFirestoreError(error, OperationType.CREATE, `conversations/${conversation.id}/messages/${msgId}`);
+    }
+    console.warn('Queueing chat message offline after transient Firestore failure:', error);
     await saveLocalAndQueue();
     return;
   }
@@ -543,8 +740,8 @@ export async function markConversationMessagesRead(
 
   if (hasUnreadCounter) {
     batch.update(doc(db, 'conversations', conversation.id), {
-      unreadByPassenger: isPassenger ? 0 : conversation.unreadByPassenger,
-      unreadByDriver: isPassenger ? conversation.unreadByDriver : 0,
+      unreadByPassenger: isPassenger ? 0 : clampUnread(conversation.unreadByPassenger),
+      unreadByDriver: isPassenger ? clampUnread(conversation.unreadByDriver) : 0,
       updatedAt: serverTimestamp(),
     });
   }
@@ -596,9 +793,9 @@ export async function submitChatReport(params: {
     conversationId: conversation.id,
     messageId: message ? message.id : '',
     reporterUid: reporter.uid,
-    reporterName: sanitizeString(reporter.fullName, 100),
+    reporterName: ensureMinLength(reporter.fullName, 2, 'مستخدم على وين', 100),
     reportedUid,
-    reportedName: sanitizeString(reportedName, 100),
+    reportedName: ensureMinLength(reportedName, 2, 'طرف المحادثة', 100),
     reason: cleanReason,
     messageExcerpt: sanitizeString(excerptSource, 1000),
     conversationContextJson: JSON.stringify(contextSlice).slice(0, 3900),

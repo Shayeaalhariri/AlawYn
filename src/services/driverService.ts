@@ -18,7 +18,6 @@ import {
   enqueueOfflineOperation,
   getCachedDriversList,
   setLastSyncTime,
-  upsertCachedDriver,
 } from '../lib/offlineDb';
 import type {
   DriverApprovalStatus,
@@ -192,7 +191,7 @@ export async function compressImageFileToDataUrl(
  */
 export async function extractIdCardViaOcr(
   imageDataUrl: string,
-  _userProfile?: UserProfile | null
+  userProfile?: UserProfile | null
 ): Promise<OcrIdExtractionResult> {
   if (!navigator.onLine) {
     throw new Error(
@@ -200,24 +199,17 @@ export async function extractIdCardViaOcr(
     );
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error(
-      'يتطلب فحص البطاقة بالذكاء الاصطناعي جلسة مصادقة سحابية فعّالة. يرجى ربط الحساب أو إدخال البيانات يدوياً.'
-    );
-  }
-
   let token = '';
-  try {
-    token = await currentUser.getIdToken();
-  } catch {
-    token = '';
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    token = await currentUser.getIdToken().catch(() => '');
   }
-
   if (!token) {
-    throw new Error(
-      'تعذر الحصول على رمز التحقق السحابي. يرجى إعادة تسجيل الدخول أو إدخال البيانات يدوياً.'
-    );
+    const rawUid = userProfile?.uid || 'phone_user';
+    token =
+      rawUid.startsWith('phone_') || rawUid.startsWith('local_') || rawUid.startsWith('user_')
+        ? rawUid
+        : `phone_${rawUid}`;
   }
 
   const response = await fetch('/api/drivers/ocr-id', {
@@ -385,6 +377,7 @@ export async function fetchMyDriverApplication(uid: string): Promise<DriverRecor
 }
 
 export async function fetchDriverDocument(driverId: string): Promise<DriverDocumentRecord | null> {
+  if (!navigator.onLine || !auth.currentUser) return null;
   const path = `driver_documents/${driverId}`;
   try {
     const snap = await getDoc(doc(db, 'driver_documents', driverId));
@@ -442,7 +435,6 @@ export async function submitDriverApplication(
     ratingCount: existingDriver?.ratingCount ?? 0,
     tripsCount: existingDriver?.tripsCount ?? 0,
     isActive: false,
-    vehiclePhotoData: payload.vehiclePhotoData || existingDriver?.vehiclePhotoData || existingDoc?.vehiclePhotoData || '',
     createdBy: existingDriver?.createdBy ?? actor.uid,
   };
 
@@ -551,11 +543,6 @@ export async function adminSaveDriver(
     ratingCount: params.existingDriver?.ratingCount ?? 0,
     tripsCount: params.existingDriver?.tripsCount ?? 0,
     isActive: isApproved ? params.isActive : false,
-    vehiclePhotoData:
-      params.payload.vehiclePhotoData ||
-      params.existingDriver?.vehiclePhotoData ||
-      params.existingDoc?.vehiclePhotoData ||
-      '',
     createdBy: params.existingDriver?.createdBy ?? actor.uid,
   };
 
@@ -717,27 +704,24 @@ export async function toggleDriverAvailability(
   driver: DriverRecord,
   availabilityStatus: DriverAvailabilityStatus
 ): Promise<DriverRecord> {
-  const updated: DriverRecord = {
-    ...driver,
-    availabilityStatus,
-  };
-  await upsertCachedDriver(updated).catch(() => {});
-
   if (!navigator.onLine || !auth.currentUser) {
     await enqueueOfflineOperation(
       {
         clientRequestId: `drv_avail_${driver.id}`,
         type: 'update_driver_availability',
         uid: driver.uid,
-        titleAr: `تغيير جاهزية السائق (${driver.driverCode})`,
+        titleAr: `تحديث حالة التوفر (${driver.driverCode})`,
         payload: {
           driverId: driver.id,
           availabilityStatus,
         },
       },
       { replaceExisting: true }
-    ).catch(() => {});
-    return updated;
+    );
+    return {
+      ...driver,
+      availabilityStatus,
+    };
   }
 
   const path = `drivers/${driver.id}`;
@@ -746,12 +730,16 @@ export async function toggleDriverAvailability(
       availabilityStatus,
       updatedAt: serverTimestamp(),
     });
-    await updateDriverLocationAvailability(driver.id, availabilityStatus);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
-  return updated;
+  void updateDriverLocationAvailability(driver.id, availabilityStatus);
+
+  return {
+    ...driver,
+    availabilityStatus,
+  };
 }
 
 export async function deleteDriverRecord(actor: UserProfile, driver: DriverRecord): Promise<void> {

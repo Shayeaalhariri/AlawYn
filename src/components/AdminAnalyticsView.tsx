@@ -279,11 +279,11 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
       </div>
 
       {/* Top Toolbar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4 print:hidden">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+              <BarChart3 className="h-5 w-5 text-teal-700 dark:text-teal-400" />
               <span>التحليلات والتقارير التنفيذية</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -296,7 +296,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               onClick={loadData}
               disabled={loading || !isOnline}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               <span>تحديث</span>
@@ -306,7 +306,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               onClick={handlePrintPdf}
               disabled={!snapshot}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-extrabold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-extrabold disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <Printer className="h-4 w-4" />
               <span>طباعة / حفظ PDF</span>
@@ -321,7 +321,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               value={dateRange}
               onChange={(e) => setDateRange(e.target.value as DateRangeFilter)}
               aria-label="الفترة الزمنية"
-              className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 font-bold"
+              className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 font-bold text-slate-900 dark:text-white"
             >
               <option value="7">آخر 7 أيام</option>
               <option value="30">آخر 30 يوماً</option>
@@ -333,7 +333,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               value={areaFilter}
               onChange={(e) => setAreaFilter(e.target.value)}
               aria-label="تصفية حسب المنطقة"
-              className="flex-1 min-w-[160px] min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 font-bold"
+              className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 font-bold text-slate-900 dark:text-white"
             >
               <option value="">جميع مديريات عدن</option>
               {effectiveAreas.map((area) => (
@@ -349,7 +349,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               disabled={!snapshot}
               onClick={() => handleExportTrips('xls')}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 px-3 py-1.5 font-bold hover:bg-emerald-100"
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 px-3 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap transition-colors"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               <span>المشاوير Excel</span>
@@ -358,7 +358,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               disabled={!snapshot}
               onClick={() => handleExportTrips('csv')}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
             >
               <Download className="h-3.5 w-3.5" />
               <span>المشاوير CSV</span>
@@ -367,7 +367,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               disabled={!snapshot}
               onClick={() => handleExportDrivers('xls')}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 px-3 py-1.5 font-bold hover:bg-emerald-100"
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 px-3 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap transition-colors"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               <span>السائقون Excel</span>
@@ -376,7 +376,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               disabled={!snapshot}
               onClick={() => handleExportRatings('csv')}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
             >
               <Download className="h-3.5 w-3.5" />
               <span>التقييمات CSV</span>
@@ -385,7 +385,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               type="button"
               disabled={!snapshot}
               onClick={() => handleExportComplaints('xls')}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-amber-600/30 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 px-3 py-1.5 font-bold hover:bg-amber-100"
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-amber-600/30 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 px-3 py-1.5 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 whitespace-nowrap transition-colors"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               <span>الشكاوى Excel</span>
@@ -395,21 +395,21 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
       </div>
 
       {exportNotice && (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-xs text-emerald-800 dark:text-emerald-200 print:hidden">
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-xs text-emerald-800 dark:text-emerald-200 print:hidden">
           {exportNotice}
         </div>
       )}
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {loading && !snapshot ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="h-6 w-6 animate-spin text-teal-800" />
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+          <Loader2 className="h-6 w-6 animate-spin text-teal-700" />
           <span>جاري تجميع مؤشرات المنصة...</span>
         </div>
       ) : (
@@ -417,43 +417,43 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
           <>
             {/* Primary KPI Strip */}
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   إجمالي المشاوير
                 </div>
                 <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-white font-mono-tabular">
-                  {snapshot.kpis.totalTrips}
+                  {snapshot.kpis.totalTrips.toLocaleString('en-US')}
                 </div>
                 <div className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-mono-tabular">
-                  إتمام {snapshot.kpis.completionRatePct}% ({snapshot.kpis.completedTrips})
+                  إتمام {snapshot.kpis.completionRatePct}% ({snapshot.kpis.completedTrips.toLocaleString('en-US')})
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   إيراد المشاوير المكتملة
                 </div>
                 <div className="mt-1.5 text-xl font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
                   {snapshot.kpis.totalRevenueYer.toLocaleString('en-US')} ر.ي
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                   متوسط الأجرة: {snapshot.kpis.avgFareYer.toLocaleString('en-US')} ر.ي
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   السائقون المعتمدون
                 </div>
                 <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-white font-mono-tabular">
-                  {snapshot.kpis.approvedDrivers}
+                  {snapshot.kpis.approvedDrivers.toLocaleString('en-US')}
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                   متاح الآن: {snapshot.kpis.availableDriversNow} · معلق: {snapshot.kpis.pendingDrivers}
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   تقييم السائقين والتطبيق
                 </div>
@@ -461,31 +461,31 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                   <Star className="h-5 w-5 fill-amber-400 text-amber-500" />
                   <span>{snapshot.kpis.avgDriverStars || '—'}</span>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                   التطبيق: {snapshot.kpis.avgAppStars || '—'}/5 ({snapshot.kpis.totalRatings} تقييم)
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   الشكاوى والبلاغات
                 </div>
                 <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-white font-mono-tabular">
-                  {snapshot.kpis.totalComplaints}
+                  {snapshot.kpis.totalComplaints.toLocaleString('en-US')}
                 </div>
                 <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400 font-mono-tabular">
                   مفتوحة: {snapshot.kpis.openComplaints} · محلولة: {snapshot.kpis.resolvedComplaints}
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   {canReadUsers ? 'المستخدمون والجدولة' : 'المشاوير المجدولة'}
                 </div>
                 <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-white font-mono-tabular">
-                  {canReadUsers ? snapshot.kpis.totalUsers : snapshot.kpis.totalSchedules}
+                  {(canReadUsers ? snapshot.kpis.totalUsers : snapshot.kpis.totalSchedules).toLocaleString('en-US')}
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                   مجدولة نشطة: {snapshot.kpis.activeSchedules} / {snapshot.kpis.totalSchedules}
                 </div>
               </div>
@@ -494,12 +494,12 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
             {/* Charts Row */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Daily Trend SVG Chart */}
-              <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+              <div className="lg:col-span-7 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     حركة المشاوير اليومية ({snapshot.dailySeries.length} يوماً)
                   </h2>
-                  <span className="text-[11px] text-slate-500 font-mono-tabular">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                     الإيراد اليومي والمشاوير
                   </span>
                 </div>
@@ -581,7 +581,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
               </div>
 
               {/* Ratings Distribution & Vehicle Breakdown */}
-              <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+              <div className="lg:col-span-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
                 <div className="space-y-2.5">
                   <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     توزيع تقييمات السائقين (5 ← 1)
@@ -627,7 +627,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                           {VEHICLE_TYPE_LABELS[v.vehicleType]}
                         </span>
                         <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">
-                          {v.trips} مشوار · {v.revenueYer.toLocaleString('en-US')} ر.ي
+                          {v.trips.toLocaleString('en-US')} مشوار · {v.revenueYer.toLocaleString('en-US')} ر.ي
                         </span>
                       </div>
                     ))}
@@ -639,7 +639,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
             {/* Routes, Areas & Top Drivers Tables */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Top Drivers Leaderboard */}
-              <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+              <div className="lg:col-span-7 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-3">
                 <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                   أبرز السائقين أداءً وتقييماً
                 </h2>
@@ -649,7 +649,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                           <th className="py-2 text-right font-bold">السائق</th>
                           <th className="py-2 text-right font-bold">المركبة</th>
                           <th className="py-2 text-left font-bold">المشاوير</th>
@@ -669,10 +669,10 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                             <td className="py-2.5 text-slate-600 dark:text-slate-400">
                               {VEHICLE_TYPE_LABELS[d.vehicleType]}
                             </td>
-                            <td className="py-2.5 text-left font-mono-tabular font-bold">
-                              {d.tripsCount}
+                            <td className="py-2.5 text-left font-mono-tabular font-bold text-slate-900 dark:text-white">
+                              {d.tripsCount.toLocaleString('en-US')}
                             </td>
-                            <td className="py-2.5 text-left font-mono-tabular">
+                            <td className="py-2.5 text-left font-mono-tabular text-slate-700 dark:text-slate-300">
                               {d.ratingCount > 0 ? `${d.ratingAvg.toFixed(1)} (${d.ratingCount})` : '—'}
                             </td>
                             <td className="py-2.5 text-left font-mono-tabular font-bold text-teal-800 dark:text-teal-300">
@@ -688,7 +688,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
 
               {/* Aden Districts & Complaints Breakdown */}
               <div className="lg:col-span-5 space-y-4">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-3">
                   <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     نشاط المناطق والخطوط الأكثر طلباً
                   </h2>
@@ -705,7 +705,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                             {route.routeLabel}
                           </span>
                           <span className="font-mono-tabular font-bold text-slate-700 dark:text-slate-300 shrink-0">
-                            {route.trips} رحلة · {route.revenueYer.toLocaleString('en-US')} ر.ي
+                            {route.trips.toLocaleString('en-US')} رحلة · {route.revenueYer.toLocaleString('en-US')} ر.ي
                           </span>
                         </div>
                       ))}
@@ -713,7 +713,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                   )}
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-3">
                   <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     توزيع الشكاوى حسب التصنيف
                   </h2>
@@ -730,7 +730,7 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
                             {COMPLAINT_CATEGORY_LABELS[item.category]}
                           </span>
                           <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">
-                            {item.count}
+                            {item.count.toLocaleString('en-US')}
                           </span>
                         </div>
                       ))}

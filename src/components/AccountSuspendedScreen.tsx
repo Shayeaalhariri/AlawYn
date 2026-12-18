@@ -24,7 +24,7 @@ export const AccountSuspendedScreen: React.FC<AccountSuspendedScreenProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 text-center shadow-sm">
+      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 text-center shadow-sm">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
           <Ban className="h-7 w-7" />
         </div>
@@ -38,7 +38,7 @@ export const AccountSuspendedScreen: React.FC<AccountSuspendedScreenProps> = ({
         </p>
 
         {profile.suspensionReason && (
-          <div className="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 text-xs text-slate-700 dark:text-slate-300 text-right">
+          <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 text-xs text-slate-700 dark:text-slate-300 text-right">
             <span className="font-bold">سبب القرار: </span>
             {profile.suspensionReason}
           </div>
@@ -57,7 +57,7 @@ export const AccountSuspendedScreen: React.FC<AccountSuspendedScreenProps> = ({
         <button
           type="button"
           onClick={handleLogout}
-          className="mt-6 w-full flex items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white py-3 px-4 text-sm font-bold transition-colors"
+          className="mt-6 w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white py-3 px-4 text-sm font-bold transition-colors"
         >
           <LogOut className="h-4 w-4" />
           <span>تسجيل الخروج</span>

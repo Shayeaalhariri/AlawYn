@@ -63,6 +63,7 @@ import {
   acceptUsagePolicy,
   DEFAULT_APP_SETTINGS,
   DEFAULT_USAGE_POLICY,
+  ensurePhoneRegistryForExistingUser,
   fetchAppSettings,
   fetchModeratorRecord,
   fetchPolicy,
@@ -121,6 +122,8 @@ function AppContent() {
 
   const [activeSection, setActiveSection] = useState<NavSection>('map');
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [phoneRegistrationPending, setPhoneRegistrationPending] = useState(false);
+  const phoneRegPendingRef = useRef(false);
 
   const [approvedDrivers, setApprovedDrivers] = useState<DriverRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
@@ -194,7 +197,9 @@ function AppContent() {
         setProfile(saved.profile);
         setModeratorRecord(saved.moderator ?? null);
         setUsingOfflineBypass(true);
+        setAuthReady(true);
         refreshAreas();
+        fetchPolicy('usage_policy').then(setPolicy).catch(() => {});
         fetchAppSettings().then(setAppSettings).catch(() => {});
         fetchMyDriverApplication(saved.profile.uid)
           .then(setMyDriverRecord)
@@ -302,6 +307,7 @@ function AppContent() {
         driverId: driver.id,
         driverCode: driver.driverCode,
       });
+      setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
       setActiveConversationId(conv.id);
       setActiveSection('chat');
     },
@@ -319,6 +325,7 @@ function AppContent() {
       tripId?: string;
     }) => {
       const conv = await getOrCreateConversation(target);
+      setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
       setActiveConversationId(conv.id);
       setActiveSection('chat');
     },
@@ -384,15 +391,20 @@ function AppContent() {
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (phoneRegPendingRef.current) {
+        return;
+      }
       setFirebaseUser(user);
       setAuthReady(true);
 
       if (!user) {
         const saved = await getOfflineSession();
         if (saved?.profile) {
+          setOfflineSavedSession(saved);
           setProfile(saved.profile);
           setModeratorRecord(saved.moderator ?? null);
           setUsingOfflineBypass(true);
+          refreshAreas();
           return;
         }
         setProfile(null);
@@ -404,17 +416,28 @@ function AppContent() {
       setUsingOfflineBypass(false);
       setLoadingProfile(true);
       try {
+        const saved = await getOfflineSession();
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
         if (!navigator.onLine) {
-          const saved = await getOfflineSession();
-          if (saved && saved.profile.uid === user.uid) {
+          if (saved?.profile && saved.profile.uid === user.uid) {
             setProfile(saved.profile);
             setModeratorRecord(saved.moderator ?? null);
+          } else {
+            const cachedUser = await fetchUserProfile(user.uid).catch(() => null);
+            if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+            if (cachedUser) {
+              setProfile(cachedUser);
+            } else if (saved?.profile && saved.profile.uid === user.uid) {
+              setProfile(saved.profile);
+              setModeratorRecord(saved.moderator ?? null);
+            }
           }
           const [cachedPolicy, cachedSettings, cachedDriver] = await Promise.all([
             fetchPolicy('usage_policy'),
             fetchAppSettings(),
             fetchMyDriverApplication(user.uid).catch(() => null),
           ]);
+          if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
           setPolicy(cachedPolicy);
           setAppSettings(cachedSettings);
           setMyDriverRecord(cachedDriver);
@@ -424,18 +447,27 @@ function AppContent() {
 
         // Process any queued offline actions first
         await processPendingSyncQueue(user.uid).catch(() => ({ syncedCount: 0, failedCount: 0 }));
-        const [userDoc, activePolicy, activeSettings, loadedAreas, loadedPlaces, myDriver] =
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+        const [fetchedUserDoc, activePolicy, activeSettings, loadedAreas, loadedPlaces, myDriver] =
           await Promise.all([
-            fetchUserProfile(user.uid).catch(async () => {
-              const saved = await getOfflineSession();
-              return saved?.profile?.uid === user.uid ? saved.profile : null;
-            }),
+            fetchUserProfile(user.uid).catch(() => null),
             fetchPolicy('usage_policy'),
             fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS),
             fetchAreas(),
             fetchAreaPlaces(),
             fetchMyDriverApplication(user.uid).catch(() => null),
           ]);
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+
+        let userDoc = fetchedUserDoc;
+        if (!userDoc) {
+          const latestSaved = await getOfflineSession();
+          if (latestSaved?.profile && latestSaved.profile.uid === user.uid) {
+            userDoc = latestSaved.profile;
+          }
+        }
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+
         setPolicy(activePolicy);
         setAppSettings(activeSettings);
         setAreas(loadedAreas);
@@ -444,11 +476,18 @@ function AppContent() {
         setProfile(userDoc);
 
         if (userDoc) {
+          void ensurePhoneRegistryForExistingUser(userDoc);
           let modDoc: ModeratorRecord | null = null;
           if (userDoc.role === 'moderator') {
             modDoc = await fetchModeratorRecord(user.uid).catch(() => null);
           }
+          if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
           setModeratorRecord(modDoc);
+          setOfflineSavedSession({
+            profile: userDoc,
+            moderator: modDoc,
+            savedAt: new Date().toISOString(),
+          });
           await saveOfflineSession(userDoc, modDoc);
         }
       } catch (err) {
@@ -460,49 +499,51 @@ function AppContent() {
     });
 
     return unsubscribe;
-  }, [refreshSyncMetrics]);
+  }, [refreshSyncMetrics, refreshAreas]);
 
   // Auto-sync when connectivity returns
   const handleManualSync = useCallback(async () => {
-    const activeUid = firebaseUser?.uid || profile?.uid;
-    if (!navigator.onLine || !activeUid) return;
+    const authedUser = auth.currentUser;
+    const activeUid = authedUser?.uid;
+    if (!navigator.onLine || !authedUser || !activeUid) return;
     setIsSyncing(true);
     try {
       await processPendingSyncQueue(activeUid);
-      if (firebaseUser) {
-        const [freshProfile, freshPolicy, freshSettings, freshAreas, freshPlaces, freshDriver] =
-          await Promise.all([
-            fetchUserProfile(firebaseUser.uid).catch(() => null),
-            fetchPolicy('usage_policy'),
-            fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-            fetchAreas(),
-            fetchAreaPlaces(),
-            fetchMyDriverApplication(firebaseUser.uid).catch(() => null),
-          ]);
-        setPolicy(freshPolicy);
-        setAppSettings(freshSettings);
-        setAreas(freshAreas);
-        setAreaPlaces(freshPlaces);
-        setMyDriverRecord(freshDriver);
-        if (freshProfile) {
-          let modDoc: ModeratorRecord | null = null;
-          if (freshProfile.role === 'moderator') {
-            modDoc = await fetchModeratorRecord(firebaseUser.uid).catch(() => null);
-          }
-          setProfile(freshProfile);
-          setModeratorRecord(modDoc);
-          await saveOfflineSession(freshProfile, modDoc);
+      if (!auth.currentUser || auth.currentUser.uid !== activeUid) return;
+      const [freshProfile, freshPolicy, freshSettings, freshAreas, freshPlaces, freshDriver] =
+        await Promise.all([
+          fetchUserProfile(activeUid).catch(() => null),
+          fetchPolicy('usage_policy'),
+          fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+          fetchAreas(),
+          fetchAreaPlaces(),
+          fetchMyDriverApplication(activeUid).catch(() => null),
+        ]);
+      if (!auth.currentUser || auth.currentUser.uid !== activeUid) return;
+      setPolicy(freshPolicy);
+      setAppSettings(freshSettings);
+      setAreas(freshAreas);
+      setAreaPlaces(freshPlaces);
+      setMyDriverRecord(freshDriver);
+      if (freshProfile) {
+        let modDoc: ModeratorRecord | null = null;
+        if (freshProfile.role === 'moderator') {
+          modDoc = await fetchModeratorRecord(activeUid).catch(() => null);
         }
+        if (!auth.currentUser || auth.currentUser.uid !== activeUid) return;
+        setProfile(freshProfile);
+        setModeratorRecord(modDoc);
+        await saveOfflineSession(freshProfile, modDoc);
+      }
 
-        // Keep offline Aden maps & places package up-to-date automatically when online
-        const currentMeta = await getAdenOfflinePackStatus();
-        const isStale =
-          !currentMeta ||
-          currentMeta.cachedTiles < currentMeta.totalTiles ||
-          Date.now() - new Date(currentMeta.downloadedAt).getTime() > 24 * 60 * 60 * 1000;
-        if (isStale) {
-          runOfflineMapDownload(freshAreas, freshPlaces);
-        }
+      // Keep offline Aden maps & places package up-to-date automatically when online
+      const currentMeta = await getAdenOfflinePackStatus();
+      const isStale =
+        !currentMeta ||
+        currentMeta.cachedTiles < currentMeta.totalTiles ||
+        Date.now() - new Date(currentMeta.downloadedAt).getTime() > 24 * 60 * 60 * 1000;
+      if (isStale) {
+        runOfflineMapDownload(freshAreas, freshPlaces);
       }
     } catch (err) {
       console.warn('Manual sync warning:', err);
@@ -510,13 +551,13 @@ function AppContent() {
       setIsSyncing(false);
       await refreshSyncMetrics();
     }
-  }, [firebaseUser, profile?.uid, refreshSyncMetrics, runOfflineMapDownload]);
+  }, [refreshSyncMetrics, runOfflineMapDownload]);
 
   useEffect(() => {
-    if (isOnline && (firebaseUser || usingOfflineBypass)) {
+    if (isOnline && firebaseUser && auth.currentUser?.uid === firebaseUser.uid) {
       handleManualSync();
     }
-  }, [isOnline, firebaseUser, usingOfflineBypass, handleManualSync]);
+  }, [isOnline, firebaseUser, handleManualSync]);
 
   const handleEnterOfflineSession = () => {
     if (!offlineSavedSession) return;
@@ -524,6 +565,7 @@ function AppContent() {
     setModeratorRecord(offlineSavedSession.moderator ?? null);
     setUsingOfflineBypass(true);
     refreshAreas();
+    fetchPolicy('usage_policy').then(setPolicy).catch(() => {});
     fetchAppSettings().then(setAppSettings).catch(() => {});
     fetchMyDriverApplication(offlineSavedSession.profile.uid)
       .then(setMyDriverRecord)
@@ -534,25 +576,31 @@ function AppContent() {
     if (!profile) return;
     const res = await acceptUsagePolicy(profile, policy.version);
     setProfile(res.profile);
+    setOfflineSavedSession((prev) =>
+      prev
+        ? { ...prev, profile: res.profile, savedAt: new Date().toISOString() }
+        : { profile: res.profile, moderator: moderatorRecord, savedAt: new Date().toISOString() }
+    );
     await refreshSyncMetrics();
   };
 
   const handleSignOut = async () => {
+    setFirebaseUser(null);
+    setOfflineSavedSession(null);
+    setUsingOfflineBypass(false);
+    setProfile(null);
+    setModeratorRecord(null);
+    setMyDriverRecord(null);
     await clearOfflineSession();
     try {
       localStorage.removeItem('alawayn_user_session');
     } catch {
       // ignore
     }
-    setOfflineSavedSession(null);
-    setUsingOfflineBypass(false);
-    setProfile(null);
-    setModeratorRecord(null);
-    setMyDriverRecord(null);
     await signOut(auth).catch(() => {});
   };
 
-  if (!authReady || loadingProfile) {
+  if (!authReady || (loadingProfile && !phoneRegistrationPending)) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6">
         <Loader2 className="h-8 w-8 animate-spin text-teal-800 dark:text-teal-400" />
@@ -564,7 +612,7 @@ function AppContent() {
   }
 
   // 1. Unauthenticated Welcome & Login Screen (with Offline saved session option)
-  if (!firebaseUser && !usingOfflineBypass) {
+  if ((!firebaseUser && !usingOfflineBypass) || phoneRegistrationPending) {
     return (
       <WelcomeAuthScreen
         isOnline={isOnline}
@@ -573,14 +621,32 @@ function AppContent() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onEnterOfflineSession={handleEnterOfflineSession}
+        onPhoneRegistrationPendingChange={(pending) => {
+          phoneRegPendingRef.current = pending;
+          setPhoneRegistrationPending(pending);
+        }}
         onDirectLoginSuccess={(newProfile) => {
+          phoneRegPendingRef.current = false;
+          setPhoneRegistrationPending(false);
+          setOfflineSavedSession({
+            profile: newProfile,
+            moderator: null,
+            savedAt: new Date().toISOString(),
+          });
           setProfile(newProfile);
-          setUsingOfflineBypass(true);
+          if (auth.currentUser) {
+            setFirebaseUser(auth.currentUser);
+            setUsingOfflineBypass(false);
+          } else {
+            setUsingOfflineBypass(true);
+          }
           refreshAreas();
+          fetchPolicy('usage_policy').then(setPolicy).catch(() => {});
           fetchAppSettings().then(setAppSettings).catch(() => {});
           fetchMyDriverApplication(newProfile.uid)
             .then(setMyDriverRecord)
             .catch(() => {});
+          void refreshSyncMetrics();
         }}
       />
     );
@@ -593,6 +659,11 @@ function AppContent() {
         firebaseUser={firebaseUser}
         onCompleted={async (createdProfile) => {
           setProfile(createdProfile);
+          setOfflineSavedSession({
+            profile: createdProfile,
+            moderator: null,
+            savedAt: new Date().toISOString(),
+          });
           const activePolicy = await fetchPolicy('usage_policy');
           setPolicy(activePolicy);
           await refreshSyncMetrics();
@@ -615,7 +686,13 @@ function AppContent() {
 
   // 4. Terms & Usage Policy Gate (required after first registration or policy version update)
   if (profile.policyAcceptedVersion < policy.version) {
-    return <PolicyGateModal policy={policy} onAccept={handleAcceptPolicy} />;
+    return (
+      <PolicyGateModal
+        policy={policy}
+        onAccept={handleAcceptPolicy}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   // 5. Role-Aware Dashboard Shell
@@ -763,6 +840,8 @@ function AppContent() {
           activeConversationId={activeConversationId}
           onSelectConversation={setActiveConversationId}
           canReviewReports={canReviewReports}
+          drivers={approvedDrivers}
+          onStartConversationWithDriver={handleOpenInternalChatWithDriver}
         />
       )}
 

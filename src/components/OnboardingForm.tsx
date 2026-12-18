@@ -51,13 +51,13 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
+      <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
         <div className="flex items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
           <BrandLogo size="md" showSubtitle />
           <button
             type="button"
             onClick={() => signOut(auth)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[40px] cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>خروج</span>
@@ -69,7 +69,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
             استكمال بيانات الحساب الجديد
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            أدخل بياناتك الأساسية لإنشاء حسابك في منصة «على وين» مباشرة بدون الحاجة لرموز تحقق. الحقول المميزة بنجمة (*) إجبارية.
+            أدخل بياناتك الأساسية لاستكمال حسابك في منصة «على وين». الحقول المميزة بنجمة (*) إجبارية.
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
                 placeholder="مثال: أحمد محمد علي"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-700"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600 min-h-[46px]"
               />
             </div>
           </div>
@@ -113,9 +113,12 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
                 placeholder="771234567"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white font-mono-tabular focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:opacity-70"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white font-mono-tabular focus:outline-none focus:ring-2 focus:ring-teal-600 disabled:opacity-70 min-h-[46px]"
               />
             </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              لكل رقم هاتف حساب واحد فقط داخل المنصة؛ لا يُسمح بتسجيل أكثر من حساب بنفس الرقم.
+            </p>
           </div>
 
           <div>
@@ -130,7 +133,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
                 placeholder="مثال: عدن - المعلا - الشارع الرئيسي"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-700"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600 min-h-[46px]"
               />
             </div>
           </div>
@@ -147,7 +150,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-3.5 px-5 text-sm font-bold shadow-sm transition-colors disabled:opacity-50 min-h-[48px]"
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-3.5 px-5 text-sm font-bold shadow-sm transition-colors disabled:opacity-50 min-h-[48px] cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>حفظ البيانات والمتابعة إلى سياسة الاستخدام</span>

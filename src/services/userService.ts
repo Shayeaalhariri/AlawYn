@@ -7,6 +7,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -26,6 +27,7 @@ import {
   getPendingOperations,
   removePendingOperation,
   saveOfflineSession,
+  saveRememberedLoginHint,
   setLastSyncTime,
   updatePendingOperationError,
 } from '../lib/offlineDb';
@@ -77,32 +79,59 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 };
 
 export function normalizePhoneNumber(raw: string): string {
-  // Translate Arabic-Indic numerals (٠-٩) to Latin digits (0-9)
-  const westernized = raw.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
-  const cleaned = westernized.replace(/[\s\-()]/g, '');
-  if (/^7[0-9]{8}$/.test(cleaned)) {
-    return `+967${cleaned}`;
+  // Strip Unicode directional marks / zero-width chars often pasted from Contacts or WhatsApp
+  const strippedMarks = raw.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+  // Translate Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) numerals to ASCII digits
+  const westernized = strippedMarks
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString());
+  const cleaned = westernized.replace(/[\s\-()._]/g, '');
+
+  // Convert 00 international prefix (e.g. 00967771234567 -> +967771234567)
+  const plusNormalized = /^00[1-9][0-9]{6,14}$/.test(cleaned)
+    ? `+${cleaned.slice(2)}`
+    : cleaned;
+
+  // Handle Yemen local formats and accidental 0 after +967 / 967 (e.g. +9670771234567 -> +967771234567)
+  if (/^7[0-9]{8}$/.test(plusNormalized)) {
+    return `+967${plusNormalized}`;
   }
-  if (/^07[0-9]{8}$/.test(cleaned)) {
-    return `+967${cleaned.slice(1)}`;
+  if (/^07[0-9]{8}$/.test(plusNormalized)) {
+    return `+967${plusNormalized.slice(1)}`;
   }
-  if (/^9677[0-9]{8}$/.test(cleaned)) {
-    return `+${cleaned}`;
+  if (/^96707[0-9]{8}$/.test(plusNormalized)) {
+    return `+967${plusNormalized.slice(4)}`;
   }
-  if (/^\+9677[0-9]{8}$/.test(cleaned)) {
-    return cleaned;
+  if (/^\+96707[0-9]{8}$/.test(plusNormalized)) {
+    return `+967${plusNormalized.slice(5)}`;
   }
-  if (/^[0-9]{8,15}$/.test(cleaned)) {
-    return `+${cleaned}`;
+  if (/^9677[0-9]{8}$/.test(plusNormalized)) {
+    return `+${plusNormalized}`;
   }
-  return cleaned;
+  if (/^\+9677[0-9]{8}$/.test(plusNormalized)) {
+    return plusNormalized;
+  }
+  if (/^[1-9][0-9]{6,14}$/.test(plusNormalized)) {
+    return `+${plusNormalized}`;
+  }
+  if (/^\+[1-9][0-9]{6,14}$/.test(plusNormalized)) {
+    return plusNormalized;
+  }
+  return plusNormalized;
+}
+
+export function phoneToRegistryKey(rawPhone: string): string {
+  return normalizePhoneNumber(rawPhone).replace(/^\+/, '');
 }
 
 const PHONE_AUTH_EMAIL_DOMAIN = 'phone.alawayn.app';
 
 export function phoneToAuthEmail(rawPhone: string): string {
   const normalized = normalizePhoneNumber(rawPhone);
-  const digits = normalized.replace(/^\+/, '');
+  const digits = normalized.replace(/[^0-9]/g, '');
+  if (!/^[0-9]{7,15}$/.test(digits)) {
+    throw new Error('يرجى إدخال رقم هاتف صحيح (7 إلى 15 رقماً).');
+  }
   return `phone_${digits}@${PHONE_AUTH_EMAIL_DOMAIN}`;
 }
 
@@ -110,6 +139,100 @@ export function extractPhoneFromAuthEmail(email: string | null | undefined): str
   if (!email) return null;
   const match = /^phone_([0-9]{7,15})@phone\.alawayn\.app$/i.exec(email.trim());
   return match ? `+${match[1]}` : null;
+}
+
+const DUPLICATE_PHONE_MSG =
+  'رقم الهاتف هذا مسجّل ومرتبط بحساب آخر بالفعل. لكل رقم هاتف حساب واحد فقط ولا يُسمح بتعدد الحسابات لنفس الرقم.';
+
+function isPermissionOrDuplicateError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  const code =
+    typeof (error as { code?: unknown } | null)?.code === 'string'
+      ? String((error as { code?: string }).code).toLowerCase()
+      : '';
+  return (
+    code.includes('permission-denied') ||
+    code.includes('already-exists') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('already-exists')
+  );
+}
+
+export async function checkPhoneAvailability(
+  rawPhone: string,
+  currentUid?: string
+): Promise<{
+  available: boolean;
+  phoneKey: string;
+  normalizedPhone: string;
+  reason?: string;
+}> {
+  const normalizedPhone = normalizePhoneNumber(rawPhone);
+  const phoneKey = normalizedPhone.replace(/^\+/, '');
+  if (!/^[0-9]{7,15}$/.test(phoneKey)) {
+    return {
+      available: false,
+      phoneKey,
+      normalizedPhone,
+      reason: 'يرجى إدخال رقم هاتف صحيح (مثال: 771234567 أو +967771234567).',
+    };
+  }
+
+  if (!navigator.onLine || !auth.currentUser) {
+    return { available: true, phoneKey, normalizedPhone };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'phone_registry', phoneKey));
+    if (snap.exists()) {
+      const ownerUid = String((snap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+      if (currentUid && ownerUid === currentUid) {
+        return { available: true, phoneKey, normalizedPhone };
+      }
+      return {
+        available: false,
+        phoneKey,
+        normalizedPhone,
+        reason: DUPLICATE_PHONE_MSG,
+      };
+    }
+    return { available: true, phoneKey, normalizedPhone };
+  } catch (err) {
+    if (isPermissionOrDuplicateError(err)) {
+      return {
+        available: false,
+        phoneKey,
+        normalizedPhone,
+        reason: DUPLICATE_PHONE_MSG,
+      };
+    }
+    return { available: true, phoneKey, normalizedPhone };
+  }
+}
+
+export async function ensurePhoneRegistryForExistingUser(profile: UserProfile): Promise<void> {
+  if (!navigator.onLine || !auth.currentUser || auth.currentUser.uid !== profile.uid) return;
+  const phoneKey = phoneToRegistryKey(profile.phone);
+  if (!/^[0-9]{7,15}$/.test(phoneKey)) return;
+
+  try {
+    const regRef = doc(db, 'phone_registry', phoneKey);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(regRef);
+      if (!snap.exists()) {
+        tx.set(regRef, {
+          phoneKey,
+          ownerUid: profile.uid,
+          authProvider: profile.authProvider,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch {
+    // Ignore if already claimed by another user or temporarily unavailable
+  }
 }
 
 export function validateUserInput(input: {
@@ -165,6 +288,7 @@ export async function writeAuditLog(entry: Omit<AuditLogEntry, 'createdAt'>): Pr
 }
 
 export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  if (!auth.currentUser) return null;
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
@@ -176,6 +300,7 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
 }
 
 export async function fetchModeratorRecord(uid: string): Promise<ModeratorRecord | null> {
+  if (!auth.currentUser) return null;
   const path = `moderators/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'moderators', uid));
@@ -201,11 +326,19 @@ export async function createUserProfile(params: {
   }
 
   const normalizedPhone = normalizePhoneNumber(params.phone);
+  const phoneKey = normalizedPhone.replace(/^\+/, '');
   const isDesignatedSuperAdmin =
     params.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() &&
     auth.currentUser?.emailVerified === true;
 
   const role: UserRole = isDesignatedSuperAdmin ? 'super_admin' : 'passenger';
+
+  if (navigator.onLine && auth.currentUser) {
+    const availability = await checkPhoneAvailability(normalizedPhone, params.uid);
+    if (!availability.available) {
+      throw new Error(availability.reason || DUPLICATE_PHONE_MSG);
+    }
+  }
 
   const profilePayload: Omit<UserProfile, 'createdAt' | 'updatedAt'> = {
     uid: params.uid,
@@ -219,36 +352,113 @@ export async function createUserProfile(params: {
     suspensionReason: '',
     phoneVerified: params.phoneVerified,
     authProvider: params.authProvider,
-    policyAcceptedVersion: 1,
-    policyAcceptedAt: new Date().toISOString(),
+    policyAcceptedVersion: 0,
+    policyAcceptedAt: '',
   };
 
-  const path = `users/${params.uid}`;
-  try {
-    await setDoc(doc(db, 'users', params.uid), {
-      ...profilePayload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+  if (!navigator.onLine || !auth.currentUser) {
+    await saveOfflineSession(profilePayload, null);
+    await saveRememberedLoginHint(normalizedPhone, profilePayload.fullName);
+    await enqueueOfflineOperation({
+      clientRequestId: `create_profile_${params.uid}`,
+      type: 'create_profile',
+      uid: params.uid,
+      titleAr: 'حفظ بيانات الحساب عند عودة الاتصال',
+      payload: profilePayload as unknown as Record<string, unknown>,
     });
+    return profilePayload;
+  }
+
+  let committedProfile: UserProfile = profilePayload;
+
+  try {
+    const userRef = doc(db, 'users', params.uid);
+    const regRef = doc(db, 'phone_registry', phoneKey);
+
+    committedProfile = await runTransaction(db, async (tx) => {
+      const [regSnap, userSnap] = await Promise.all([tx.get(regRef), tx.get(userRef)]);
+
+      if (regSnap.exists()) {
+        const ownerUid = String((regSnap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+        if (ownerUid && ownerUid !== params.uid) {
+          throw new Error(DUPLICATE_PHONE_MSG);
+        }
+      }
+
+      if (userSnap.exists()) {
+        const existingData = userSnap.data() as UserProfile;
+        if (!regSnap.exists()) {
+          tx.set(regRef, {
+            phoneKey,
+            ownerUid: params.uid,
+            authProvider: existingData.authProvider || params.authProvider,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return existingData;
+      }
+
+      tx.set(userRef, {
+        ...profilePayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (!regSnap.exists()) {
+        tx.set(regRef, {
+          phoneKey,
+          ownerUid: params.uid,
+          authProvider: params.authProvider,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(regRef, {
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return profilePayload;
+    });
+
+    await saveOfflineSession(committedProfile, null);
+    await saveRememberedLoginHint(committedProfile.phone, committedProfile.fullName);
 
     // Record audit log for account creation if Firestore access is available
     writeAuditLog({
       actorUid: params.uid,
-      actorName: profilePayload.fullName,
-      actorRole: role,
+      actorName: committedProfile.fullName,
+      actorRole: committedProfile.role,
       actionType: 'user_registered',
       targetType: 'user',
       targetId: params.uid,
       previousValue: '',
-      newValue: `تسجيل حساب جديد (${role}) عبر ${params.authProvider === 'google' ? 'Google' : 'الهاتف'}`,
+      newValue: `تسجيل حساب جديد (${committedProfile.role}) عبر ${
+        committedProfile.authProvider === 'google' ? 'Google' : 'الهاتف'
+      }`,
     }).catch(() => {});
   } catch (error) {
-    console.warn('Firestore user write deferred or restricted:', error);
+    if (error instanceof Error && error.message === DUPLICATE_PHONE_MSG) {
+      throw error;
+    }
+    if (isPermissionOrDuplicateError(error)) {
+      throw new Error(DUPLICATE_PHONE_MSG);
+    }
+    console.warn('Firestore user write deferred:', error);
+    await saveOfflineSession(profilePayload, null);
+    await saveRememberedLoginHint(normalizedPhone, profilePayload.fullName);
+    await enqueueOfflineOperation({
+      clientRequestId: `create_profile_${params.uid}`,
+      type: 'create_profile',
+      uid: params.uid,
+      titleAr: 'مزامنة بيانات الحساب مع الخادم',
+      payload: profilePayload as unknown as Record<string, unknown>,
+    });
   }
 
-  await saveOfflineSession(profilePayload, null);
   await setLastSyncTime(new Date().toISOString());
-  return profilePayload;
+  return committedProfile;
 }
 
 export async function acceptUsagePolicy(
@@ -262,11 +472,12 @@ export async function acceptUsagePolicy(
     policyAcceptedAt: acceptedAt,
   };
 
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     await enqueueOfflineOperation({
       clientRequestId: `policy_${profile.uid}_v${policyVersion}`,
       type: 'accept_policy',
       uid: profile.uid,
+      titleAr: 'توثيق الموافقة على سياسة المنصة عند عودة الاتصال',
       payload: {
         policyAcceptedVersion: policyVersion,
         policyAcceptedAt: acceptedAt,
@@ -287,7 +498,7 @@ export async function acceptUsagePolicy(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
-  await writeAuditLog({
+  writeAuditLog({
     actorUid: profile.uid,
     actorName: profile.fullName,
     actorRole: profile.role,
@@ -296,7 +507,7 @@ export async function acceptUsagePolicy(
     targetId: profile.uid,
     previousValue: `v${profile.policyAcceptedVersion}`,
     newValue: `v${policyVersion}`,
-  });
+  }).catch(() => {});
 
   await saveOfflineSession(updated);
   await setLastSyncTime(new Date().toISOString());
@@ -334,7 +545,7 @@ export async function updateOwnProfile(
     phoneVerified: nextPhoneVerified,
   };
 
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     await enqueueOfflineOperation({
       clientRequestId: `profile_${current.uid}_${Date.now()}`,
       type: 'update_profile',
@@ -352,14 +563,80 @@ export async function updateOwnProfile(
 
   const path = `users/${current.uid}`;
   try {
-    await updateDoc(doc(db, 'users', current.uid), {
-      fullName: cleanFullName,
-      phone: normalizedPhone,
-      address: cleanAddress,
-      phoneVerified: nextPhoneVerified,
-      updatedAt: serverTimestamp(),
-    });
+    if (phoneChanged) {
+      const oldPhoneKey = phoneToRegistryKey(current.phone);
+      const newPhoneKey = phoneToRegistryKey(normalizedPhone);
+      if (!/^[0-9]{7,15}$/.test(newPhoneKey)) {
+        throw new Error('يرجى إدخال رقم هاتف صحيح (مثال: 771234567 أو +967771234567).');
+      }
+
+      const userRef = doc(db, 'users', current.uid);
+      const newRegRef = doc(db, 'phone_registry', newPhoneKey);
+      const hasOldKey =
+        Boolean(oldPhoneKey) &&
+        oldPhoneKey !== newPhoneKey &&
+        /^[0-9]{7,15}$/.test(oldPhoneKey);
+      const oldRegRef = hasOldKey ? doc(db, 'phone_registry', oldPhoneKey) : null;
+
+      await runTransaction(db, async (tx) => {
+        const [newRegSnap, oldRegSnap] = await Promise.all([
+          tx.get(newRegRef),
+          oldRegRef ? tx.get(oldRegRef) : Promise.resolve(null),
+        ]);
+
+        if (newRegSnap.exists()) {
+          const ownerUid = String((newRegSnap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+          if (ownerUid && ownerUid !== current.uid) {
+            throw new Error(DUPLICATE_PHONE_MSG);
+          }
+        }
+
+        tx.update(userRef, {
+          fullName: cleanFullName,
+          phone: normalizedPhone,
+          address: cleanAddress,
+          phoneVerified: nextPhoneVerified,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (!newRegSnap.exists()) {
+          tx.set(newRegRef, {
+            phoneKey: newPhoneKey,
+            ownerUid: current.uid,
+            authProvider: current.authProvider,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.update(newRegRef, {
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (
+          oldRegRef &&
+          oldRegSnap?.exists() &&
+          (oldRegSnap.data() as { ownerUid?: string }).ownerUid === current.uid
+        ) {
+          tx.delete(oldRegRef);
+        }
+      });
+    } else {
+      await updateDoc(doc(db, 'users', current.uid), {
+        fullName: cleanFullName,
+        phone: normalizedPhone,
+        address: cleanAddress,
+        phoneVerified: nextPhoneVerified,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
+    if (error instanceof Error && error.message === DUPLICATE_PHONE_MSG) {
+      throw error;
+    }
+    if (phoneChanged && isPermissionOrDuplicateError(error)) {
+      throw new Error(DUPLICATE_PHONE_MSG);
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
@@ -441,7 +718,7 @@ export async function savePolicy(
 }
 
 export async function fetchAllUsers(): Promise<UserProfile[]> {
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     return getCachedUsersList();
   }
 
@@ -496,19 +773,93 @@ export async function adminUpdateUser(
     VALIDATION_LIMITS.REASON_MAX
   );
 
+  const phoneChanged = nextPhone !== target.phone;
+  if (phoneChanged) {
+    const availability = await checkPhoneAvailability(nextPhone, target.uid);
+    if (!availability.available) {
+      throw new Error(availability.reason || DUPLICATE_PHONE_MSG);
+    }
+  }
+
   const path = `users/${target.uid}`;
   try {
-    await updateDoc(doc(db, 'users', target.uid), {
-      fullName: nextFullName,
-      phone: nextPhone,
-      address: nextAddress,
-      role: nextRole,
-      status: nextStatus,
-      suspendedUntil: nextSuspendedUntil,
-      suspensionReason: nextReason,
-      updatedAt: serverTimestamp(),
-    });
+    if (phoneChanged) {
+      const oldPhoneKey = phoneToRegistryKey(target.phone);
+      const newPhoneKey = phoneToRegistryKey(nextPhone);
+      const userRef = doc(db, 'users', target.uid);
+      const hasNewKey = /^[0-9]{7,15}$/.test(newPhoneKey);
+      const hasOldKey =
+        Boolean(oldPhoneKey) &&
+        oldPhoneKey !== newPhoneKey &&
+        /^[0-9]{7,15}$/.test(oldPhoneKey);
+      const newRegRef = hasNewKey ? doc(db, 'phone_registry', newPhoneKey) : null;
+      const oldRegRef = hasOldKey ? doc(db, 'phone_registry', oldPhoneKey) : null;
+
+      await runTransaction(db, async (tx) => {
+        const [newRegSnap, oldRegSnap] = await Promise.all([
+          newRegRef ? tx.get(newRegRef) : Promise.resolve(null),
+          oldRegRef ? tx.get(oldRegRef) : Promise.resolve(null),
+        ]);
+
+        if (newRegSnap?.exists()) {
+          const ownerUid = String((newRegSnap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+          if (ownerUid && ownerUid !== target.uid) {
+            throw new Error(DUPLICATE_PHONE_MSG);
+          }
+        }
+
+        tx.update(userRef, {
+          fullName: nextFullName,
+          phone: nextPhone,
+          address: nextAddress,
+          role: nextRole,
+          status: nextStatus,
+          suspendedUntil: nextSuspendedUntil,
+          suspensionReason: nextReason,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (newRegRef) {
+          if (!newRegSnap?.exists()) {
+            tx.set(newRegRef, {
+              phoneKey: newPhoneKey,
+              ownerUid: target.uid,
+              authProvider: target.authProvider,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.update(newRegRef, {
+              ownerUid: target.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        if (
+          oldRegRef &&
+          oldRegSnap?.exists() &&
+          (oldRegSnap.data() as { ownerUid?: string }).ownerUid === target.uid
+        ) {
+          tx.delete(oldRegRef);
+        }
+      });
+    } else {
+      await updateDoc(doc(db, 'users', target.uid), {
+        fullName: nextFullName,
+        phone: nextPhone,
+        address: nextAddress,
+        role: nextRole,
+        status: nextStatus,
+        suspendedUntil: nextSuspendedUntil,
+        suspensionReason: nextReason,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
+    if (error instanceof Error && error.message === DUPLICATE_PHONE_MSG) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
@@ -553,12 +904,24 @@ export async function adminUpdateUser(
 export async function deleteUserAccount(actor: UserProfile, target: UserProfile): Promise<void> {
   const path = `users/${target.uid}`;
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'users', target.uid));
-    if (target.role === 'moderator') {
-      batch.delete(doc(db, 'moderators', target.uid));
-    }
-    await batch.commit();
+    const phoneKey = phoneToRegistryKey(target.phone);
+    const hasPhoneKey = /^[0-9]{7,15}$/.test(phoneKey);
+    const regRef = hasPhoneKey ? doc(db, 'phone_registry', phoneKey) : null;
+
+    await runTransaction(db, async (tx) => {
+      const regSnap = regRef ? await tx.get(regRef) : null;
+      tx.delete(doc(db, 'users', target.uid));
+      if (target.role === 'moderator') {
+        tx.delete(doc(db, 'moderators', target.uid));
+      }
+      if (
+        regRef &&
+        regSnap?.exists() &&
+        (regSnap.data() as { ownerUid?: string }).ownerUid === target.uid
+      ) {
+        tx.delete(regRef);
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -576,6 +939,9 @@ export async function deleteUserAccount(actor: UserProfile, target: UserProfile)
 }
 
 export async function fetchModerators(): Promise<ModeratorRecord[]> {
+  if (!navigator.onLine || !auth.currentUser) {
+    return [];
+  }
   const path = 'moderators';
   try {
     const q = query(collection(db, path), limit(100));
@@ -668,7 +1034,7 @@ export async function removeModerator(actor: UserProfile, mod: ModeratorRecord):
 }
 
 export async function fetchAuditLogs(): Promise<(AuditLogEntry & { id: string })[]> {
-  if (!navigator.onLine) {
+  if (!navigator.onLine || !auth.currentUser) {
     return getCachedAuditLogs();
   }
 
@@ -763,17 +1129,103 @@ export async function processPendingSyncQueue(uid: string): Promise<{
 
   for (const item of myItems) {
     try {
-      if (item.type === 'update_profile') {
-        const updatePayload: Record<string, unknown> = {
-          fullName: item.payload.fullName,
-          phone: item.payload.phone,
-          address: item.payload.address,
-          updatedAt: serverTimestamp(),
-        };
-        if (typeof item.payload.phoneVerified === 'boolean') {
-          updatePayload.phoneVerified = item.payload.phoneVerified;
-        }
-        await updateDoc(doc(db, 'users', uid), updatePayload);
+      if (item.type === 'create_profile') {
+        const targetUid = auth.currentUser.uid;
+        const pKey = phoneToRegistryKey(String(item.payload.phone ?? ''));
+        const userRef = doc(db, 'users', targetUid);
+        const hasKey = /^[0-9]{7,15}$/.test(pKey);
+        const regRef = hasKey ? doc(db, 'phone_registry', pKey) : null;
+
+        await runTransaction(db, async (tx) => {
+          const [regSnap, userSnap] = await Promise.all([
+            regRef ? tx.get(regRef) : Promise.resolve(null),
+            tx.get(userRef),
+          ]);
+          if (regSnap?.exists()) {
+            const ownerUid = String((regSnap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+            if (ownerUid && ownerUid !== targetUid) {
+              throw new Error(DUPLICATE_PHONE_MSG);
+            }
+          }
+          if (!userSnap.exists()) {
+            tx.set(userRef, {
+              ...item.payload,
+              uid: targetUid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (regRef && !regSnap?.exists()) {
+            tx.set(regRef, {
+              phoneKey: pKey,
+              ownerUid: targetUid,
+              authProvider: item.payload.authProvider === 'google' ? 'google' : 'phone',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+      } else if (item.type === 'update_profile') {
+        const targetUid = auth.currentUser.uid;
+        const userRef = doc(db, 'users', targetUid);
+        const nextPhone = normalizePhoneNumber(String(item.payload.phone ?? ''));
+        const newKey = phoneToRegistryKey(nextPhone);
+        const hasNewKey = /^[0-9]{7,15}$/.test(newKey);
+        const newRegRef = hasNewKey ? doc(db, 'phone_registry', newKey) : null;
+
+        await runTransaction(db, async (tx) => {
+          const [userSnap, newRegSnap] = await Promise.all([
+            tx.get(userRef),
+            newRegRef ? tx.get(newRegRef) : Promise.resolve(null),
+          ]);
+          const prevPhone = userSnap.exists()
+            ? String((userSnap.data() as { phone?: unknown }).phone ?? '')
+            : '';
+          const oldKey = phoneToRegistryKey(prevPhone);
+          const oldRegRef =
+            oldKey && oldKey !== newKey && /^[0-9]{7,15}$/.test(oldKey)
+              ? doc(db, 'phone_registry', oldKey)
+              : null;
+          const oldRegSnap = oldRegRef ? await tx.get(oldRegRef) : null;
+
+          if (newRegSnap?.exists()) {
+            const ownerUid = String((newRegSnap.data() as { ownerUid?: unknown }).ownerUid ?? '');
+            if (ownerUid && ownerUid !== targetUid) {
+              throw new Error(DUPLICATE_PHONE_MSG);
+            }
+          }
+
+          const updatePayload: Record<string, unknown> = {
+            fullName: item.payload.fullName,
+            phone: nextPhone || prevPhone,
+            address: item.payload.address,
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof item.payload.phoneVerified === 'boolean') {
+            updatePayload.phoneVerified = item.payload.phoneVerified;
+          }
+          tx.update(userRef, updatePayload);
+
+          if (newRegRef && !newRegSnap?.exists()) {
+            tx.set(newRegRef, {
+              phoneKey: newKey,
+              ownerUid: targetUid,
+              authProvider: userSnap.exists()
+                ? (userSnap.data() as { authProvider?: AuthProviderType }).authProvider || 'google'
+                : 'google',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (
+            oldRegRef &&
+            oldRegSnap?.exists() &&
+            (oldRegSnap.data() as { ownerUid?: string }).ownerUid === targetUid
+          ) {
+            tx.delete(oldRegRef);
+          }
+        });
       } else if (item.type === 'accept_policy') {
         await updateDoc(doc(db, 'users', uid), {
           policyAcceptedVersion: item.payload.policyAcceptedVersion,
@@ -915,6 +1367,53 @@ export async function processPendingSyncQueue(uid: string): Promise<{
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        }
+      } else if (item.type === 'create_conversation') {
+        const convId = String(item.payload.id ?? '');
+        if (convId) {
+          const convRef = doc(db, 'conversations', convId);
+          const convSnap = await getDoc(convRef);
+          if (!convSnap.exists()) {
+            await setDoc(convRef, {
+              ...item.payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (item.type === 'send_chat_message') {
+        const msg = (item.payload.message || {}) as Record<string, unknown>;
+        const conv = (item.payload.conversation || {}) as Record<string, unknown>;
+        const convId = String(msg.conversationId ?? conv.id ?? '');
+        const msgId = String(msg.id ?? '');
+        if (convId && msgId) {
+          const convRef = doc(db, 'conversations', convId);
+          const convSnap = await getDoc(convRef);
+          const batch = writeBatch(db);
+          if (!convSnap.exists() && conv.id) {
+            batch.set(convRef, {
+              ...conv,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.update(convRef, {
+              lastMessagePreview: String(item.payload.previewText ?? ''),
+              lastMessageType: String(msg.type ?? 'text'),
+              lastSenderUid: auth.currentUser.uid,
+              lastMessageAt: String(item.payload.lastMessageAt ?? new Date().toISOString()),
+              unreadByPassenger: Number(item.payload.unreadByPassenger ?? 0),
+              unreadByDriver: Number(item.payload.unreadByDriver ?? 0),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          batch.set(doc(db, 'conversations', convId, 'messages', msgId), {
+            ...msg,
+            senderUid: auth.currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
         }
       }
       await removePendingOperation(item.id);

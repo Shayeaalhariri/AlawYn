@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { useDeviceLocation } from '../hooks/useDeviceLocation';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
 import {
   auth,
@@ -102,7 +103,8 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
   const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
-  const isFirebaseAuthenticated = Boolean(auth.currentUser);
+  const firebaseUser = useFirebaseAuthUser();
+  const isFirebaseAuthenticated = Boolean(firebaseUser);
 
   const loadInitialData = async () => {
     setLoading(true);
@@ -232,11 +234,11 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & Quick Operational Stats */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Bus className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+              <Bus className="h-5 w-5 text-teal-700 dark:text-teal-400" />
               <span>خريطة الباصات والمركبات في عدن</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -249,7 +251,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
               type="button"
               onClick={() => locateNow()}
               disabled={location.locating}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 disabled:opacity-50 whitespace-nowrap"
             >
               {location.locating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -262,7 +264,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
               type="button"
               onClick={loadInitialData}
               disabled={loading}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>تحديث</span>
@@ -298,13 +300,13 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث بكود السائق (AW-...) أو رقم اللوحة أو خط السير"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-9 pl-8 py-2.5 text-xs font-medium"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white pr-9 pl-8 py-2.5 text-xs font-medium"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -315,7 +317,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
             <select
               value={areaFilter}
               onChange={(e) => setAreaFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-xs font-semibold"
             >
               <option value="all">كل مناطق عدن</option>
               {activeAreas.map((a) => (
@@ -330,7 +332,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
             <select
               value={vehicleFilter}
               onChange={(e) => setVehicleFilter(e.target.value as 'all' | VehicleType)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-xs font-semibold"
             >
               <option value="all">كل المركبات</option>
               {(Object.keys(VEHICLE_TYPE_LABELS) as VehicleType[]).map((vt) => (
@@ -347,7 +349,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
               onChange={(e) =>
                 setAvailabilityFilter(e.target.value as 'all' | DriverAvailabilityStatus)
               }
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-xs font-semibold"
             >
               <option value="all">كل الحالات</option>
               <option value="available">متاح الآن</option>
@@ -396,7 +398,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
               type="button"
               onClick={handleQuickGoogleSignIn}
               disabled={signingInGoogle}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50 shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
               {signingInGoogle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>ربط بحساب Google الآن</span>
@@ -507,7 +509,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
                 return (
                   <div
                     key={driver.id}
-                    className={`rounded-2xl border bg-white dark:bg-slate-900 p-4 transition-colors space-y-3 ${
+                    className={`rounded-3xl border bg-white dark:bg-slate-900 p-4 transition-colors space-y-3 ${
                       isFocused
                         ? 'border-teal-700 ring-1 ring-teal-700/20'
                         : 'border-slate-200 dark:border-slate-800 hover:border-teal-700/40'
@@ -584,11 +586,11 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
                     </div>
 
                     {/* Actions */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                       <button
                         type="button"
                         onClick={() => setSelectedDetailsMatch(match)}
-                        className="flex-1 min-h-[40px] rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-2 text-xs font-bold transition-colors"
+                        className="flex-1 min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap"
                       >
                         عرض التفاصيل والطلب
                       </button>
@@ -598,7 +600,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
                           type="button"
                           onClick={() => setFocusedDriverId(driver.id)}
                           title="إظهار على الخريطة"
-                          className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1"
+                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                         >
                           <MapPin className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                           <span>تتبع</span>
@@ -608,7 +610,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
                       <a
                         href={sanitizeTelHref(driver.phone)}
                         aria-label={`اتصال بـ ${driver.fullName}`}
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <Phone className="h-4 w-4" />
                       </a>
@@ -618,7 +620,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label={`واتساب ${driver.fullName}`}
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-emerald-700/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-emerald-700/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
                       >
                         <MessageCircle className="h-4 w-4" />
                       </a>

@@ -19,7 +19,8 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { auth, formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
 import { DEFAULT_ADEN_AREAS_CATALOG, haversineDistanceKm } from '../services/areaLocationService';
 import { formatRelativeAgeArabic } from '../services/busLocationService';
@@ -188,7 +189,8 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
       ? `آخر موقع معروف (${formatRelativeAgeArabic(location?.updatedAt)})`
       : 'الموقع غير متاح حالياً';
 
-  const willQueueOffline = !isOnline || !auth.currentUser;
+  const firebaseUser = useFirebaseAuthUser();
+  const willQueueOffline = !isOnline || !firebaseUser;
 
   const handleSubmitTripRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,9 +235,13 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl"
+        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile bottom-sheet handle */}
+        <div className="sm:hidden bg-slate-900 pt-2.5 pb-1 flex justify-center">
+          <div className="w-10 h-1.5 rounded-full bg-slate-600" />
+        </div>
         {/* Top Vehicle Showcase Banner */}
         <div className="relative h-40 sm:h-44 w-full bg-slate-900 overflow-hidden">
           {driver.vehiclePhotoData ? (
@@ -259,7 +265,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق تفاصيل السائق"
-            className="absolute top-3 left-3 flex h-10 w-10 items-center justify-center rounded-xl bg-slate-950/70 text-white hover:bg-slate-900 transition-colors"
+            className="absolute top-3 left-3 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-950/70 text-white hover:bg-slate-900 transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
@@ -430,14 +436,14 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                       )}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onOpenTripsCenter && (
+                      {onOpenTripsCenter && (
                       <button
                         type="button"
                         onClick={() => {
                           onClose();
                           onOpenTripsCenter();
                         }}
-                        className="min-h-[40px] rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 font-bold"
+                        className="min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 font-bold"
                       >
                         متابعة الطلب في «مشاويري»
                       </button>
@@ -445,7 +451,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold"
+                      className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 font-bold"
                     >
                       إغلاق
                     </button>
@@ -464,7 +470,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                           setReqOriginAreaId(e.target.value);
                           setReqOriginText('');
                         }}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-semibold"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 font-semibold"
                       >
                         {activeAreas.map((a) => (
                           <option key={a.id} value={a.id}>
@@ -477,7 +483,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                         value={reqOriginText}
                         onChange={(e) => setReqOriginText(e.target.value)}
                         placeholder={`نقطة دقيقة (افتراضي: ${originAreaObj?.name || ''})`}
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                        className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
                       />
                     </div>
 
@@ -491,7 +497,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                           setReqDestAreaId(e.target.value);
                           setReqDestText('');
                         }}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-semibold"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 font-semibold"
                       >
                         {activeAreas.map((a) => (
                           <option key={a.id} value={a.id}>
@@ -504,7 +510,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                         value={reqDestText}
                         onChange={(e) => setReqDestText(e.target.value)}
                         placeholder={`وجهة دقيقة (افتراضي: ${destAreaObj?.name || ''})`}
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                        className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
                       />
                     </div>
                   </div>
@@ -520,7 +526,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                         max={driver.seatCapacity}
                         value={passengersCount}
                         onChange={(e) => setPassengersCount(Math.max(1, Number(e.target.value) || 1))}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono-tabular"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 font-mono-tabular"
                       />
                     </div>
 
@@ -534,7 +540,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                         value={passengerNote}
                         onChange={(e) => setPassengerNote(e.target.value)}
                         placeholder="مثال: أقف بجانب الصيدلية / معي أغراض خفيفة"
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
                       />
                     </div>
                   </div>
@@ -547,7 +553,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                           ? 'تسعيرة الإدارة الرسمية لهذا المسار'
                           : 'تسعيرة تقديرية حسب المسافة ونوع المركبة'}
                       </div>
-                      <div className="text-[11px] text-slate-500 font-mono-tabular mt-0.5">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5">
                         المسافة: {computedRouteDistanceKm} كم · الزمن التقريبي: ~{fareInfo.estimatedMinutes} دقيقة
                       </div>
                     </div>
@@ -570,7 +576,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                     <button
                       type="submit"
                       disabled={submittingReq || profile.uid === driver.uid}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2 font-bold disabled:opacity-50 shrink-0"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2 font-bold disabled:opacity-50 shrink-0 whitespace-nowrap"
                     >
                       {submittingReq ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -596,7 +602,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
             <a
               href={sanitizeTelHref(driver.phone)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-900 dark:text-white px-3 py-2.5 text-xs font-bold transition-colors"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-900 dark:text-white px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap"
             >
               <Phone className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               <span>اتصال</span>
@@ -606,7 +612,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
               href={whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 px-3 py-2.5 text-xs font-bold transition-colors"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap"
             >
               <MessageCircle className="h-4 w-4" />
               <span>واتساب</span>
@@ -628,7 +634,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                   setOpeningChat(false);
                 }
               }}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-800 dark:text-slate-100 px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               {openingChat ? (
                 <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
@@ -645,7 +651,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                 onScheduleWithDriver?.(driver);
                 onClose();
               }}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-600/40 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-900 dark:text-amber-200 px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-600/40 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-900 dark:text-amber-200 px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               <CalendarClock className="h-4 w-4 text-amber-700 dark:text-amber-400" />
               <span>جدولة لاحقاً</span>
@@ -654,7 +660,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
             <button
               type="button"
               onClick={() => setActionMode((m) => (m === 'trip_request' ? 'none' : 'trip_request'))}
-              className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-2.5 text-xs font-bold transition-colors"
+              className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-2.5 text-xs font-bold transition-colors whitespace-nowrap"
             >
               <Navigation className="h-4 w-4" />
               <span>طلب مشوار</span>

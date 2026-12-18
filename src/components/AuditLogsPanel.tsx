@@ -47,7 +47,7 @@ export const AuditLogsPanel: React.FC<AuditLogsPanelProps> = ({ isOnline }) => {
           type="button"
           onClick={loadLogs}
           disabled={loading || !isOnline}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث</span>
@@ -55,16 +55,16 @@ export const AuditLogsPanel: React.FC<AuditLogsPanelProps> = ({ isOnline }) => {
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
           {errorMsg}
         </div>
       )}
 
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">جاري تحميل السجلات...</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">جاري تحميل السجلات...</div>
         ) : logs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">لا توجد سجلات تدقيق بعد.</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">لا توجد سجلات تدقيق بعد.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">

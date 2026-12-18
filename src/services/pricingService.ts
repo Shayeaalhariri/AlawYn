@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -309,11 +310,30 @@ export async function savePricingRule(
   };
 
   try {
-    await setDoc(doc(db, 'pricing', id), {
-      ...rulePayload,
-      createdAt: input.existingCreatedAt ?? serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (isUpdate) {
+      await updateDoc(doc(db, 'pricing', id), {
+        originAreaId: originId,
+        originAreaName: originName,
+        destinationAreaId: destId,
+        destinationAreaName: destName,
+        vehicleType: input.vehicleType,
+        baseFareYer,
+        perKmYer,
+        minFareYer,
+        maxFareYer,
+        estimatedMinutes,
+        notes: rulePayload.notes,
+        isActive: input.isActive,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'pricing', id), {
+        ...rulePayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `pricing/${id}`);
   }
@@ -358,15 +378,43 @@ export async function seedDefaultPricingRules(actor: UserProfile): Promise<Prici
     throw new Error('يتطلب اعتماد مصفوفة الأسعار اتصالاً بالإنترنت.');
   }
 
+  let existingIds = new Set<string>();
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'pricing'), limit(200)));
+    existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  } catch {
+    existingIds = new Set<string>();
+  }
+
   const batch = writeBatch(db);
   for (const r of DEFAULT_ADEN_PRICING_MATRIX) {
-    batch.set(doc(db, 'pricing', r.id), {
-      ...r,
-      createdBy: actor.uid,
-      updatedBy: actor.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const ref = doc(db, 'pricing', r.id);
+    if (existingIds.has(r.id)) {
+      batch.update(ref, {
+        originAreaId: r.originAreaId,
+        originAreaName: r.originAreaName,
+        destinationAreaId: r.destinationAreaId,
+        destinationAreaName: r.destinationAreaName,
+        vehicleType: r.vehicleType,
+        baseFareYer: r.baseFareYer,
+        perKmYer: r.perKmYer,
+        minFareYer: r.minFareYer,
+        maxFareYer: r.maxFareYer,
+        estimatedMinutes: r.estimatedMinutes,
+        notes: r.notes,
+        isActive: r.isActive,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(ref, {
+        ...r,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
   try {
     await batch.commit();

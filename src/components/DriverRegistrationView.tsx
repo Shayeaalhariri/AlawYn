@@ -15,6 +15,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { formatFirestoreErrorMessageAr } from '../lib/firebase';
 import { DEFAULT_ADEN_AREAS_CATALOG } from '../services/areaLocationService';
 import {
   compressImageFileToDataUrl,
@@ -298,7 +299,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           : `تم إرسال طلب انضمامك بنجاح! كود الطلب الخاص بك: ${result.driver.driverCode}`
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ طلب تسجيل السائق.');
+      setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر حفظ طلب تسجيل السائق.'));
     } finally {
       setSaving(false);
     }
@@ -317,7 +318,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
       onDriverSaved(updated);
       setFeedback(`تم تحديث حالتك إلى: ${DRIVER_AVAILABILITY_LABELS[nextAvail]}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تغيير حالة التوفر.');
+      setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تغيير حالة التوفر.'));
     } finally {
       setTogglingAvailability(false);
     }
@@ -339,10 +340,10 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
   return (
     <div className="max-w-4xl space-y-5">
       {/* Header & Current Status */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-800 text-white shrink-0">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-700 dark:bg-teal-600 text-white shrink-0">
               <Bus className="h-5 w-5" />
             </div>
             <div>
@@ -360,25 +361,25 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           {existingDriver && (
             <div className="flex flex-col items-end gap-1">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
                   existingDriver.approvalStatus === 'approved'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-700 dark:text-emerald-300'
                     : existingDriver.approvalStatus === 'rejected'
-                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
-                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-amber-700 dark:text-amber-300'
                 }`}
               >
                 {existingDriver.approvalStatus === 'approved' ? (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-4 w-4" />
                 ) : existingDriver.approvalStatus === 'rejected' ? (
-                  <AlertCircle className="h-3.5 w-3.5" />
+                  <AlertCircle className="h-4 w-4" />
                 ) : (
-                  <Clock className="h-3.5 w-3.5" />
+                  <Clock className="h-4 w-4" />
                 )}
                 <span>{DRIVER_APPROVAL_LABELS[existingDriver.approvalStatus]}</span>
               </span>
               <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                كود السائق: <strong>{existingDriver.driverCode}</strong>
+                كود السائق: <strong className="text-slate-800 dark:text-slate-200">{existingDriver.driverCode}</strong>
               </span>
             </div>
           )}
@@ -447,7 +448,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
       )}
 
       {isApproved && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div>
             <div className="text-slate-500 dark:text-slate-400">المركبة المعتمدة</div>
             <div className="mt-1 font-bold text-slate-900 dark:text-white">
@@ -472,7 +473,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
       {canEditFullApplication && (
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Step 1: ID Card Upload & AI OCR */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <FileBadge2 className="h-5 w-5 text-teal-800 dark:text-teal-400" />
@@ -602,7 +603,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                       e.stopPropagation();
                       cameraInputRef.current?.click();
                     }}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-850 transition-colors cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     <Camera className="h-4 w-4 text-teal-700 dark:text-teal-400" />
                     <span>التقاط بالكاميرا</span>
@@ -617,7 +618,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                       setFeedback('تم إدراج نموذج بطاقة يمنية تجريبية بنجاح! يمكنك الآن تجربة زر القراءة الذكية (OCR).');
                       setErrorMsg(null);
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-700/30 dark:border-teal-500/30 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-2.5 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100/70 dark:hover:bg-teal-900/40 transition-colors cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-700/30 dark:border-teal-500/30 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-2.5 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100/70 dark:hover:bg-teal-900/40 transition-colors cursor-pointer"
                   >
                     <Sparkles className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                     <span>نموذج تجريبي</span>
@@ -628,7 +629,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   type="button"
                   disabled={!idCardFrontData || runningOcr || !isOnline}
                   onClick={handleRunOcr}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-2.5 px-4 text-xs font-bold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                  className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 px-4 text-xs font-bold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                 >
                   {runningOcr ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -659,7 +660,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   <select
                     value={idType}
                     onChange={(e) => setIdType(e.target.value as DriverDocumentType)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-semibold"
                   >
                     {(Object.keys(DRIVER_DOC_TYPE_LABELS) as DriverDocumentType[]).map((t) => (
                       <option key={t} value={t}>
@@ -680,7 +681,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     value={idNumber}
                     onChange={(e) => setIdNumber(e.target.value)}
                     placeholder="مثال: 01010123456"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                   />
                 </div>
 
@@ -693,7 +694,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     required
                     value={fullNameOnId}
                     onChange={(e) => setFullNameOnId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                   />
                 </div>
 
@@ -707,7 +708,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     value={birthDate}
                     onChange={(e) => setBirthDate(e.target.value)}
                     placeholder="YYYY-MM-DD"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                   />
                 </div>
 
@@ -720,7 +721,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     value={issuePlace}
                     onChange={(e) => setIssuePlace(e.target.value)}
                     placeholder="مثال: عدن"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                   />
                 </div>
 
@@ -734,7 +735,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     value={expiryDate}
                     onChange={(e) => setExpiryDate(e.target.value)}
                     placeholder="YYYY-MM-DD"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                   />
                 </div>
 
@@ -748,7 +749,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     value={licenseNumber}
                     onChange={(e) => setLicenseNumber(e.target.value)}
                     placeholder="اختياري"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                   />
                 </div>
               </div>
@@ -756,7 +757,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           </div>
 
           {/* Step 2: Contact, Vehicle & Route Coverage */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
               <Bus className="h-5 w-5 text-teal-800 dark:text-teal-400" />
               <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
@@ -774,7 +775,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                 />
               </div>
 
@@ -788,7 +789,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   dir="ltr"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                 />
               </div>
 
@@ -801,7 +802,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   dir="ltr"
                   value={whatsappPhone}
                   onChange={(e) => setWhatsappPhone(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                 />
               </div>
 
@@ -812,7 +813,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                 <select
                   value={areaId}
                   onChange={(e) => setAreaId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-semibold"
                 >
                   {effectiveAreas.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -831,7 +832,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder="مثال: التواهي - جولة البنجسار"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                 />
               </div>
 
@@ -842,7 +843,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                 <select
                   value={vehicleType}
                   onChange={(e) => setVehicleType(e.target.value as VehicleType)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-semibold"
                 >
                   {(Object.keys(VEHICLE_TYPE_LABELS) as VehicleType[]).map((v) => (
                     <option key={v} value={v}>
@@ -862,7 +863,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   value={vehicleModel}
                   onChange={(e) => setVehicleModel(e.target.value)}
                   placeholder="مثال: دباب سوزوكي إيفري 2019"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                 />
               </div>
 
@@ -875,7 +876,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   value={vehicleColor}
                   onChange={(e) => setVehicleColor(e.target.value)}
                   placeholder="مثال: أبيض وخط أزرق"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                 />
               </div>
 
@@ -890,7 +891,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   value={plateNumber}
                   onChange={(e) => setPlateNumber(e.target.value)}
                   placeholder="مثال: عدن 12456"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                 />
               </div>
 
@@ -905,7 +906,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   required
                   value={seatCapacity}
                   onChange={(e) => setSeatCapacity(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono-tabular"
                 />
               </div>
 
@@ -927,7 +928,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => vehicleFileInputRef.current?.click()}
-                  className="flex items-center justify-center gap-2 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors"
+                  className="flex items-center justify-center gap-2 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 px-3 py-2.5 text-xs font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                 >
                   {compressingVehicle ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
@@ -968,9 +969,9 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                       key={area.id}
                       type="button"
                       onClick={() => toggleRouteArea(area.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                      className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
                         active
-                          ? 'bg-teal-800 text-white'
+                          ? 'bg-teal-700 dark:bg-teal-600 text-white'
                           : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -991,7 +992,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   value={routeSummary}
                   onChange={(e) => setRouteSummary(e.target.value)}
                   placeholder="مثال: التواهي ← المعلا ← كريتر"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 text-xs"
                 />
               </div>
             </div>
@@ -1007,7 +1008,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
               <button
                 type="submit"
                 disabled={saving || !isOnline}
-                className="inline-flex items-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2.5 text-xs font-bold disabled:opacity-50"
+                className="min-h-[46px] inline-flex items-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2.5 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 <span>

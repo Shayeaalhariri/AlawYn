@@ -115,6 +115,7 @@ export interface AppSettings {
 }
 
 export type OfflineQueueOperationType =
+  | 'create_profile'
   | 'update_profile'
   | 'accept_policy'
   | 'sync_location'
@@ -123,7 +124,9 @@ export type OfflineQueueOperationType =
   | 'mark_notification_read'
   | 'create_trip_request'
   | 'submit_trip_rating'
-  | 'create_complaint';
+  | 'create_complaint'
+  | 'create_conversation'
+  | 'send_chat_message';
 
 export interface OfflineQueueItem {
   id: string;

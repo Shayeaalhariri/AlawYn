@@ -3,6 +3,7 @@ import {
   Bell,
   BellRing,
   CheckCheck,
+  CheckCircle2,
   Megaphone,
   MessageCircle,
   Navigation,
@@ -125,35 +126,36 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   return (
     <div className="space-y-5">
       {/* Header & Web Push Status */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-[#0B4F4A] dark:text-teal-300 flex items-center justify-center shrink-0">
-            <BellRing className="w-6 h-6" />
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+            <BellRing className="w-5 h-5" />
           </div>
           <div>
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               مركز الإشعارات والتنبيهات الفورية
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
               إشعارات المشاوير، تذكيرات الجدولة، تنبيهات الرسائل، والإعلانات الإدارية في عدن.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {permissionState !== 'granted' ? (
             <button
               type="button"
               disabled={enablingPush || permissionState === 'unsupported'}
               onClick={handleEnableBrowserPush}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap"
             >
               <Bell className="w-4 h-4" />
-              {enablingPush ? 'جاري التفعيل...' : 'تفعيل تنبيهات المتصفح'}
+              <span>{enablingPush ? 'جاري التفعيل...' : 'تفعيل تنبيهات المتصفح'}</span>
             </button>
           ) : (
-            <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
-              تنبيهات المتصفح مفعّلة ✓
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>تنبيهات المتصفح مفعّلة</span>
             </span>
           )}
 
@@ -161,10 +163,10 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             <button
               type="button"
               onClick={() => void markAllNotificationsRead(user, notifications)}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
             >
               <CheckCheck className="w-4 h-4" />
-              تحديد الكل كمقروء ({unreadCount})
+              <span>تحديد الكل كمقروء ({unreadCount})</span>
             </button>
           )}
         </div>
@@ -189,10 +191,10 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       {canSendBroadcast && (
         <form
           onSubmit={handleSendBroadcast}
-          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3"
+          className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-3.5"
         >
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-            <Megaphone className="w-4 h-4 text-[#0B4F4A] dark:text-teal-300" />
+            <Megaphone className="w-4 h-4 text-teal-700 dark:text-teal-300" />
             <span>إرسال إشعار إداري عام للمستخدمين والسائقين</span>
           </div>
 
@@ -260,10 +262,10 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             <button
               type="submit"
               disabled={sendingBroadcast}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap"
             >
               <Send className="w-4 h-4" />
-              {sendingBroadcast ? 'جاري النشر...' : 'نشر الإشعار'}
+              <span>{sendingBroadcast ? 'جاري النشر...' : 'نشر الإشعار'}</span>
             </button>
           </div>
         </form>
@@ -284,10 +286,10 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             key={item.id}
             type="button"
             onClick={() => setFilter(item.id)}
-            className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
               filter === item.id
-                ? 'bg-[#0B4F4A] text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             {item.label}
@@ -298,12 +300,12 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       {/* Notifications List */}
       <div className="space-y-2.5">
         {filtered.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
             <Bell className="w-9 h-9 mx-auto text-slate-400" />
             <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
               لا توجد إشعارات مطابقة حالياً
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               ستظهر هنا تنبيهات قبول المشاوير وتذكيرات الرحلات المجدولة والرسائل الجديدة.
             </p>
           </div>
@@ -320,18 +322,18 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
               }}
               className={`w-full text-right rounded-2xl border p-4 transition-colors flex items-start justify-between gap-3 ${
                 n.isRead
-                  ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-                  : 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-300 dark:border-teal-800'
+                  ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  : 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-300 dark:border-teal-800 hover:border-teal-400'
               }`}
             >
               <div className="flex items-start gap-3 min-w-0">
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                     n.isBroadcast
                       ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300'
                       : n.type === 'chat_message'
                       ? 'bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300'
-                      : 'bg-teal-100 dark:bg-teal-900/50 text-[#0B4F4A] dark:text-teal-300'
+                      : 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-300'
                   }`}
                 >
                   {n.isBroadcast ? (
@@ -348,14 +350,16 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                       {n.title}
                     </span>
                     {!n.isRead && (
-                      <span className="w-2 h-2 rounded-full bg-[#0B4F4A] dark:bg-teal-400 inline-block" />
+                      <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300">
+                        · غير مقروء
+                      </span>
                     )}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     {n.body}
                   </p>
-                  <p className="text-[11px] font-mono text-slate-400">
-                    {NOTIFICATION_TYPE_LABELS[n.type]} • {n.senderName} •{' '}
+                  <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                    {NOTIFICATION_TYPE_LABELS[n.type]} · {n.senderName} ·{' '}
                     {n.createdAt
                       ? new Date(String(n.createdAt)).toLocaleString('ar-YE')
                       : 'الآن'}
@@ -363,7 +367,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                 </div>
               </div>
               {n.targetSection && n.targetSection !== 'notifications' && (
-                <span className="text-xs font-bold text-[#0B4F4A] dark:text-teal-300 shrink-0">
+                <span className="text-xs font-bold text-teal-700 dark:text-teal-300 shrink-0 whitespace-nowrap">
                   فتح ←
                 </span>
               )}

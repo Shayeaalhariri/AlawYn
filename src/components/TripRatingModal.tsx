@@ -57,9 +57,12 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl"
+        className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="sm:hidden pt-3 pb-1 flex justify-center">
+          <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" />
+        </div>
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-100 dark:border-slate-800">
           <div>
             <div className="text-[11px] font-bold text-teal-800 dark:text-teal-300 font-mono-tabular">
@@ -131,7 +134,7 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               placeholder="ملاحظاتك عن التزام السائق، نظافة المركبة، والالتزام بالتسعيرة (اختياري)..."
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
@@ -178,7 +181,7 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
               value={appComment}
               onChange={(e) => setAppComment(e.target.value)}
               placeholder="اقتراحاتك لتحسين دقة الخريطة، الإشعارات، أو سرعة الطلب في عدن (اختياري)..."
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
@@ -200,7 +203,7 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2 text-xs font-extrabold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2 text-xs font-extrabold disabled:opacity-50"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

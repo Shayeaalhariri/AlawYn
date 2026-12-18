@@ -218,19 +218,57 @@ export async function getOfflineSession(): Promise<{
   moderator?: ModeratorRecord | null;
   savedAt: string;
 } | null> {
-  const db = await getOfflineDb();
-  const item = await db.get('session', 'current_user');
-  if (!item) return null;
-  return {
-    profile: item.profile,
-    moderator: item.moderator ?? null,
-    savedAt: item.savedAt,
-  };
+  try {
+    const db = await getOfflineDb();
+    const item = await db.get('session', 'current_user');
+    if (!item) return null;
+    return {
+      profile: item.profile,
+      moderator: item.moderator ?? null,
+      savedAt: item.savedAt,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function clearOfflineSession(): Promise<void> {
-  const db = await getOfflineDb();
-  await db.delete('session', 'current_user');
+  try {
+    const db = await getOfflineDb();
+    await db.delete('session', 'current_user');
+  } catch {
+    // ignore IndexedDB delete errors
+  }
+}
+
+export async function saveRememberedLoginHint(phone: string, fullName: string): Promise<void> {
+  try {
+    const db = await getOfflineDb();
+    await db.put('meta', {
+      key: 'remembered_login_hint',
+      value: JSON.stringify({ phone, fullName }),
+    });
+  } catch {
+    // ignore IndexedDB errors
+  }
+}
+
+export async function getRememberedLoginHint(): Promise<{
+  phone: string;
+  fullName: string;
+} | null> {
+  try {
+    const db = await getOfflineDb();
+    const item = await db.get('meta', 'remembered_login_hint');
+    if (!item?.value) return null;
+    const parsed = JSON.parse(item.value) as { phone?: unknown; fullName?: unknown };
+    return {
+      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function cachePolicy(policy: PolicyDocument): Promise<void> {
@@ -607,5 +645,15 @@ export async function markCachedNotificationRead(id: string, readAt: string): Pr
   if (existing) {
     await db.put('notificationsCache', { ...existing, isRead: true, readAt });
   }
+}
+
+export async function upsertCachedConversation(conv: ConversationRecord): Promise<void> {
+  const db = await getOfflineDb();
+  await db.put('conversationsCache', { ...conv });
+}
+
+export async function upsertCachedMessage(msg: ChatMessageRecord): Promise<void> {
+  const db = await getOfflineDb();
+  await db.put('messagesCache', { ...msg });
 }
 

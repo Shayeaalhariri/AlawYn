@@ -121,7 +121,7 @@ export function formatFirestoreErrorMessageAr(
     lower.includes('permission denied')
   ) {
     if (!auth.currentUser) {
-      return 'أنت تتصفح حالياً بالجلسة المحلية دون مصادقة Firebase. لعرض البيانات السحابية الحية، سجّل الدخول بحساب Google أو فعّل الدخول المجهول (Anonymous) في لوحة تحكم Firebase.';
+      return 'أنت تتصفح حالياً بالجلسة المحلية دون مصادقة سحابية نشطة. لعرض البيانات الحية، سجّل الدخول عبر Google أو برقم الهاتف وكلمة المرور عند توفر الإنترنت.';
     }
     return 'لا تملك صلاحية كافية لقراءة هذه البيانات، أو لم يتم نشر تحديثات قواعد Firestore (firestore.rules) في مشروع Firebase بعد.';
   }
@@ -142,9 +142,13 @@ export interface FirebaseAuthErrorDetails {
   message: string;
   unauthorizedDomain?: string;
   popupBlocked?: boolean;
+  providerNotEnabled?: boolean;
 }
 
-export function formatFirebaseAuthErrorAr(error: unknown): FirebaseAuthErrorDetails {
+export function formatFirebaseAuthErrorAr(
+  error: unknown,
+  context: 'google' | 'phone_password' = 'google'
+): FirebaseAuthErrorDetails {
   const errObj = (error ?? {}) as { code?: unknown; message?: unknown };
   const code = typeof errObj.code === 'string' ? errObj.code : '';
   const msg = error instanceof Error ? error.message : String(error ?? '');
@@ -156,6 +160,49 @@ export function formatFirebaseAuthErrorAr(error: unknown): FirebaseAuthErrorDeta
       code: 'auth/unauthorized-domain',
       unauthorizedDomain: hostname,
       message: `نطاق التشغيل الحالي (${hostname || 'غير معروف'}) غير مضاف في قائمة النطاقات المصرح بها (Authorized domains) داخل مشروع Firebase (${firebaseConfig.projectId}).`,
+    };
+  }
+
+  if (combined.includes('email-already-in-use')) {
+    return {
+      code: 'auth/email-already-in-use',
+      message:
+        'رقم الهاتف هذا مسجّل ومحمى مسبقاً! انتقل إلى تبويب «تسجيل الدخول» وأدخل كلمة المرور الخاصة بك.',
+    };
+  }
+
+  if (
+    combined.includes('invalid-credential') ||
+    combined.includes('wrong-password') ||
+    combined.includes('user-not-found') ||
+    combined.includes('invalid-login-credentials')
+  ) {
+    return {
+      code: 'auth/invalid-credential',
+      message:
+        'رقم الهاتف غير مسجّل أو كلمة المرور غير صحيحة. تأكد من الرقم والرمز السري أو أنشئ حساباً جديداً.',
+    };
+  }
+
+  if (combined.includes('weak-password')) {
+    return {
+      code: 'auth/weak-password',
+      message: 'كلمة المرور ضعيفة. اختر كلمة مرور أو رمزاً سرياً لا يقل عن 6 أحرف أو أرقام.',
+    };
+  }
+
+  if (combined.includes('too-many-requests')) {
+    return {
+      code: 'auth/too-many-requests',
+      message:
+        'تم تقييد محاولات الدخول مؤقتاً لحماية الحساب بعد عدة محاولات خاطئة. يرجى الانتظار قليلاً ثم المحاولة.',
+    };
+  }
+
+  if (combined.includes('user-disabled')) {
+    return {
+      code: 'auth/user-disabled',
+      message: 'تم تعطيل هذا الحساب من قِبل الإدارة.',
     };
   }
 
@@ -182,9 +229,30 @@ export function formatFirebaseAuthErrorAr(error: unknown): FirebaseAuthErrorDeta
     };
   }
 
-  if (combined.includes('operation-not-allowed')) {
+  if (combined.includes('requires-recent-login')) {
+    return {
+      code: 'auth/requires-recent-login',
+      message:
+        'لحماية حسابك، يرجى تأكيد كلمة المرور الحالية أو إعادة تسجيل الدخول حديثاً قبل تحديث كلمة المرور.',
+    };
+  }
+
+  if (
+    combined.includes('operation-not-allowed') ||
+    combined.includes('password_login_disabled') ||
+    combined.includes('admin-restricted-operation')
+  ) {
+    if (context === 'phone_password') {
+      return {
+        code: 'auth/operation-not-allowed',
+        providerNotEnabled: true,
+        message:
+          'مزوّد Email/Password غير مفعّل حالياً في إعدادات Authentication لمشروع Firebase (يرجع الخادم PASSWORD_LOGIN_DISABLED / OPERATION_NOT_ALLOWED). يمكنك الدخول فوراً عبر Google أو تفعيل Email/Password من لوحة تحكم Firebase.',
+      };
+    }
     return {
       code: 'auth/operation-not-allowed',
+      providerNotEnabled: true,
       message:
         'تسجيل الدخول عبر Google غير مفعّل في إعدادات Authentication بمشروع Firebase. فعّل مزوّد Google من Sign-in method.',
     };
@@ -193,20 +261,23 @@ export function formatFirebaseAuthErrorAr(error: unknown): FirebaseAuthErrorDeta
   if (combined.includes('network-request-failed')) {
     return {
       code: 'auth/network-request-failed',
-      message: 'تعذر الاتصال بخوادم Google للمصادقة. تحقق من اتصال الإنترنت وحاول مجدداً.',
+      message: 'تعذر الاتصال بخوادم المصادقة. تحقق من اتصال الإنترنت وحاول مجدداً.',
     };
   }
 
   if (combined.includes('account-exists-with-different-credential')) {
     return {
       code: 'auth/account-exists-with-different-credential',
-      message: 'يوجد حساب مسجل مسبقاً بنفس البريد الإلكتروني بطريقة دخول مختلفة.',
+      message: 'يوجد حساب مسجل مسبقاً بنفس المعرّف بطريقة دخول مختلفة.',
     };
   }
 
   return {
     code: code || 'auth/unknown',
-    message: `تعذر تسجيل الدخول عبر Google (${code || 'خطأ غير متوقع'}). يرجى المحاولة مرة أخرى.`,
+    message:
+      context === 'phone_password'
+        ? `تعذر إتمام الدخول برقم الهاتف (${code || 'خطأ غير متوقع'}). يرجى المحاولة مرة أخرى.`
+        : `تعذر تسجيل الدخول عبر Google (${code || 'خطأ غير متوقع'}). يرجى المحاولة مرة أخرى.`,
   };
 }
 

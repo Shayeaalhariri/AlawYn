@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bus,
@@ -28,6 +28,7 @@ import {
   formatFirestoreErrorMessageAr,
   googleProvider,
 } from '../lib/firebase';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
 import { formatRelativeAgeArabic } from '../services/busLocationService';
 import { toggleDriverAvailability } from '../services/driverService';
@@ -92,9 +93,16 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
   onOpenComplaintWithTrip,
 }) => {
   const isApprovedDriver = myDriverRecord?.approvalStatus === 'approved';
+  const userSwitchedTabRef = useRef(false);
   const [activeTab, setActiveTab] = useState<'passenger' | 'driver' | 'history' | 'staff'>(
     isApprovedDriver ? 'driver' : 'passenger'
   );
+
+  useEffect(() => {
+    if (isApprovedDriver && !userSwitchedTabRef.current) {
+      setActiveTab('driver');
+    }
+  }, [isApprovedDriver]);
 
   const [passengerRequests, setPassengerRequests] = useState<TripRequestRecord[]>([]);
   const [passengerTrips, setPassengerTrips] = useState<TripRecord[]>([]);
@@ -130,7 +138,8 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
   const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
-  const isFirebaseAuthenticated = Boolean(auth.currentUser);
+  const firebaseUser = useFirebaseAuthUser();
+  const isFirebaseAuthenticated = Boolean(firebaseUser);
 
   useEffect(() => {
     const unsubPassReq = subscribePassengerTripRequests(
@@ -404,26 +413,26 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
     const otherName = rolePerspective === 'driver' ? trip.passengerName : trip.driverName;
     const isTerminal = trip.status === 'completed' || trip.status === 'cancelled';
 
-    const statusColor =
+    const statusTextColor =
       trip.status === 'completed'
-        ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800'
+        ? 'text-emerald-700 dark:text-emerald-400'
         : trip.status === 'cancelled'
-        ? 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800'
+        ? 'text-rose-700 dark:text-rose-400'
         : trip.status === 'in_progress'
-        ? 'text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 border-teal-200 dark:border-teal-800'
-        : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800';
+        ? 'text-teal-700 dark:text-teal-300'
+        : 'text-amber-700 dark:text-amber-300';
 
     return (
       <div
         key={trip.id}
-        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5"
+        className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 text-xs font-mono-tabular">
               <strong className="text-teal-800 dark:text-teal-300">{trip.tripCode}</strong>
               <span aria-hidden="true">·</span>
-              <span className="text-slate-500">
+              <span className="text-slate-500 dark:text-slate-400">
                 {formatRelativeAgeArabic(String(trip.createdAt || ''))}
               </span>
             </div>
@@ -445,8 +454,8 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
             </div>
           </div>
 
-          <div className="text-left shrink-0 space-y-1">
-            <div className={`inline-block rounded-lg border px-2.5 py-1 text-[11px] font-bold ${statusColor}`}>
+          <div className="text-left shrink-0 space-y-0.5">
+            <div className={`text-xs font-extrabold ${statusTextColor}`}>
               {TRIP_STATUS_LABELS[trip.status]}
             </div>
             <div className="text-sm font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
@@ -477,7 +486,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
               <MessageCircle className="h-3.5 w-3.5" />
               <span>واتساب</span>
             </a>
-            {onOpenChatWithParticipant && isFirebaseAuthenticated && (
+            {onOpenChatWithParticipant && (
               <button
                 type="button"
                 onClick={() =>
@@ -562,7 +571,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
           {/* Post-trip Rating & Complaint Actions (Stage 7) */}
           <div className="flex flex-wrap items-center gap-2">
             {trip.status === 'completed' && existingRating && (
-              <span className="inline-flex items-center gap-1 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 font-mono-tabular">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 font-mono-tabular">
                 <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
                 <span>تقييم الكابتن: {existingRating.driverStars}/5</span>
               </span>
@@ -575,7 +584,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setRatingTargetTrip(trip)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-1.5 font-bold"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2 font-bold whitespace-nowrap"
                 >
                   <Star className="h-3.5 w-3.5 fill-current" />
                   <span>تقييم المشوار والسائق</span>
@@ -586,7 +595,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenComplaintWithTrip(trip)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-200 dark:hover:border-rose-800"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 font-bold text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-200 dark:hover:border-rose-800 whitespace-nowrap"
               >
                 <MessageSquareWarning className="h-3.5 w-3.5" />
                 <span>شكوى</span>
@@ -606,13 +615,13 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                 value={cancelReasonDraft}
                 onChange={(e) => setCancelReasonDraft(e.target.value)}
                 placeholder="مثال: طارئ مفاجئ / تأخر الموعد"
-                className="flex-1 min-w-[180px] rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 px-3 py-2"
+                className="flex-1 min-w-[180px] min-h-[44px] rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
               />
               <button
                 type="button"
                 disabled={busyId === trip.id}
                 onClick={() => handleTripLifecycle(trip, 'cancelled', cancelReasonDraft)}
-                className="min-h-[38px] rounded-xl bg-rose-700 hover:bg-rose-800 text-white px-4 py-2 font-bold disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-800 text-white px-4 py-2 font-bold disabled:opacity-50 whitespace-nowrap"
               >
                 {busyId === trip.id ? 'جاري الإلغاء...' : 'تأكيد الإلغاء'}
               </button>
@@ -632,11 +641,11 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & Role Tabs */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Navigation className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+              <Navigation className="h-5 w-5 text-teal-700 dark:text-teal-400" />
               <span>مركز المشاوير والطلبات (الموافقة المتبادلة)</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -648,7 +657,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
             <button
               type="button"
               onClick={onNavigateToMap}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-bold"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold whitespace-nowrap"
             >
               <MapPin className="h-4 w-4" />
               <span>طلب مشوار جديد من الخريطة</span>
@@ -657,14 +666,17 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-xs">
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
           {isApprovedDriver && (
             <button
               type="button"
-              onClick={() => setActiveTab('driver')}
-              className={`min-h-[40px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 ${
+              onClick={() => {
+                userSwitchedTabRef.current = true;
+                setActiveTab('driver');
+              }}
+              className={`min-h-[44px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTab === 'driver'
-                  ? 'bg-teal-800 text-white'
+                  ? 'bg-teal-700 dark:bg-teal-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -680,10 +692,13 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveTab('passenger')}
-            className={`min-h-[40px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 ${
+            onClick={() => {
+              userSwitchedTabRef.current = true;
+              setActiveTab('passenger');
+            }}
+            className={`min-h-[44px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
               activeTab === 'passenger'
-                ? 'bg-teal-800 text-white'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -698,10 +713,13 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveTab('history')}
-            className={`min-h-[40px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 ${
+            onClick={() => {
+              userSwitchedTabRef.current = true;
+              setActiveTab('history');
+            }}
+            className={`min-h-[44px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
               activeTab === 'history'
-                ? 'bg-teal-800 text-white'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -712,10 +730,13 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
           {isStaffViewer && (
             <button
               type="button"
-              onClick={() => setActiveTab('staff')}
-              className={`min-h-[40px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 ${
+              onClick={() => {
+                userSwitchedTabRef.current = true;
+                setActiveTab('staff');
+              }}
+              className={`min-h-[44px] rounded-xl px-4 py-2 font-bold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTab === 'staff'
-                  ? 'bg-teal-800 text-white'
+                  ? 'bg-teal-700 dark:bg-teal-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -728,7 +749,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
 
       {/* Local Session Warning */}
       {!isFirebaseAuthenticated && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <strong>وضع الجلسة المحلية:</strong> لعرض وتأكيد المشاوير المباشرة مع السائقين أو الركاب، يلزم ربط جلسة مصادقة سحابية (Google).
           </div>
@@ -737,7 +758,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
               type="button"
               onClick={handleQuickGoogleSignIn}
               disabled={signingInGoogle}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3.5 py-2 font-bold disabled:opacity-50 shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-2 font-bold disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
               {signingInGoogle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>ربط بحساب Google الآن</span>
@@ -895,7 +916,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                             onChange={(e) =>
                               setFareDrafts((p) => ({ ...p, [req.id]: e.target.value }))
                             }
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 font-mono-tabular"
                           />
                         </div>
                         <div className="sm:col-span-8">
@@ -910,7 +931,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                               setNoteDrafts((p) => ({ ...p, [req.id]: e.target.value }))
                             }
                             placeholder="اختياري..."
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2"
                           />
                         </div>
                       </div>
@@ -919,12 +940,12 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <a
                             href={sanitizeTelHref(req.passengerPhone)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold"
+                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                           >
-                            <Phone className="h-3.5 w-3.5 text-teal-700" />
+                            <Phone className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                             <span>اتصال بالراكب</span>
                           </a>
-                          {onOpenChatWithParticipant && isFirebaseAuthenticated && (
+                          {onOpenChatWithParticipant && (
                             <button
                               type="button"
                               onClick={() =>
@@ -937,7 +958,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                                   driverCode: req.driverCode,
                                 })
                               }
-                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-teal-700/30 bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-3 py-1.5 font-bold"
+                              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-teal-700/30 bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-3 py-2 font-bold whitespace-nowrap"
                             >
                               <MessageSquare className="h-3.5 w-3.5" />
                               <span>محادثة داخلية</span>
@@ -951,7 +972,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                             onClick={() =>
                               setRejectOpenId((prev) => (prev === req.id ? null : req.id))
                             }
-                            className="min-h-[38px] rounded-xl border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 px-3.5 py-1.5 font-bold"
+                            className="min-h-[44px] rounded-xl border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 px-3.5 py-2 font-bold whitespace-nowrap"
                           >
                             رفض
                           </button>
@@ -959,7 +980,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                             type="button"
                             disabled={busyId === req.id}
                             onClick={() => handleDriverAccept(req)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-1.5 font-bold disabled:opacity-50"
+                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 font-bold disabled:opacity-50 whitespace-nowrap"
                           >
                             {busyId === req.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -980,13 +1001,13 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                               setRejectDrafts((p) => ({ ...p, [req.id]: e.target.value }))
                             }
                             placeholder="سبب الرفض (مثال: المركبة ممتلئة / خارج الخط)..."
-                            className="flex-1 min-w-[180px] rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 px-3 py-1.5"
+                            className="flex-1 min-w-[180px] min-h-[44px] rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
                           />
                           <button
                             type="button"
                             disabled={busyId === req.id}
                             onClick={() => handleDriverReject(req)}
-                            className="rounded-xl bg-rose-700 text-white px-3.5 py-1.5 font-bold"
+                            className="min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-800 text-white px-4 py-2 font-bold whitespace-nowrap"
                           >
                             تأكيد الرفض
                           </button>
@@ -1115,7 +1136,7 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                           <MessageCircle className="h-3.5 w-3.5" />
                           <span>واتساب</span>
                         </a>
-                        {onOpenChatWithParticipant && isFirebaseAuthenticated && (
+                        {onOpenChatWithParticipant && (
                           <button
                             type="button"
                             onClick={() =>

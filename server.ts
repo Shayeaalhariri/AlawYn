@@ -490,7 +490,7 @@ async function startServer() {
       const body = req.body as { imageDataUrl?: unknown };
       const imageDataUrl = typeof body?.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
 
-      const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(imageDataUrl);
+      const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(imageDataUrl);
       if (!match) {
         res.status(400).json({
           error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة JPEG أو PNG أو WebP واضحة للبطاقة.',
@@ -498,8 +498,9 @@ async function startServer() {
         return;
       }
 
-      const mimeType = match[1];
-      const base64Data = match[2];
+      const rawMime = match[1].toLowerCase();
+      const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const base64Data = match[2].replace(/\s+/g, '');
       if (!ALLOWED_IMAGE_MIMES.has(mimeType) || base64Data.length > 5 * 1024 * 1024) {
         res.status(400).json({
           error: 'حجم الصورة يتجاوز الحد المسموح (5 ميجابايت). يرجى ضغط الصورة أو التقاط صورة أوضح.',
@@ -507,115 +508,133 @@ async function startServer() {
         return;
       }
 
-      try {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          store: false,
-          system_instruction:
-            'أنت نظام دقيق لقراءة واستخراج بيانات الهويات والوثائق الرسمية اليمنية والعربية (البطاقة الشخصية، رخصة القيادة، جواز السفر). اقرأ النص الظاهر في الصورة بدقة دون تخمين أي أرقام غير واضحة. إذا كان الحقل غير ظاهر أو غير واضح اتركه نصاً فارغاً "" واذكر ذلك في notes.',
-          input: [
-            {
-              type: 'image',
-              mime_type: mimeType,
-              data: base64Data,
-            },
-            {
-              type: 'text',
-              text: 'استخرج من صورة البطاقة أو الوثيقة: الاسم الكامل، الرقم الوطني أو رقم الوثيقة، تاريخ الميلاد، مكان الإصدار أو المحافظة، تاريخ الانتهاء، نوع الوثيقة، ومستوى الوضوح.',
-            },
-          ],
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                fullName: {
-                  type: 'string',
-                  description: 'Full Arabic name printed on the ID card, or empty string if unreadable.',
-                },
-                idNumber: {
-                  type: 'string',
-                  description: 'National ID, passport, or license number digits only, or empty string.',
-                },
-                birthDate: {
-                  type: 'string',
-                  description: 'Date of birth as shown (YYYY-MM-DD or DD/MM/YYYY), or empty string.',
-                },
-                issuePlace: {
-                  type: 'string',
-                  description: 'Issuing governorate/office in Arabic (e.g. عدن), or empty string.',
-                },
-                expiryDate: {
-                  type: 'string',
-                  description: 'Expiry date if printed, or empty string.',
-                },
-                documentType: {
-                  type: 'string',
-                  enum: ['national_id', 'passport', 'driver_license'],
-                  description: 'Detected official document type.',
-                },
-                confidence: {
-                  type: 'string',
-                  enum: ['high', 'medium', 'low'],
-                  description: 'Image legibility and extraction confidence.',
-                },
-                notes: {
-                  type: 'string',
-                  description: 'Short Arabic note about image clarity or fields needing user review.',
-                },
+      const ocrModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+      let lastErr: unknown = null;
+
+      for (const modelName of ocrModels) {
+        try {
+          const interaction = await ai.interactions.create({
+            model: modelName,
+            store: false,
+            system_instruction:
+              'أنت نظام دقيق لقراءة واستخراج بيانات الهويات والوثائق الرسمية اليمنية والعربية (البطاقة الشخصية، رخصة القيادة، جواز السفر). اقرأ النص الظاهر في الصورة بدقة دون تخمين أي أرقام غير واضحة. إذا كان الحقل غير ظاهر أو غير واضح اتركه نصاً فارغاً "" واذكر ذلك في notes.',
+            input: [
+              {
+                type: 'image',
+                mime_type: mimeType,
+                data: base64Data,
               },
-              required: [
-                'fullName',
-                'idNumber',
-                'birthDate',
-                'issuePlace',
-                'expiryDate',
-                'documentType',
-                'confidence',
-                'notes',
-              ],
+              {
+                type: 'text',
+                text: 'استخرج من صورة البطاقة أو الوثيقة: الاسم الكامل، الرقم الوطني أو رقم الوثيقة، تاريخ الميلاد، مكان الإصدار أو المحافظة، تاريخ الانتهاء، نوع الوثيقة، ومستوى الوضوح.',
+              },
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  fullName: {
+                    type: 'string',
+                    description: 'Full Arabic name printed on the ID card, or empty string if unreadable.',
+                  },
+                  idNumber: {
+                    type: 'string',
+                    description: 'National ID, passport, or license number digits only, or empty string.',
+                  },
+                  birthDate: {
+                    type: 'string',
+                    description: 'Date of birth as shown (YYYY-MM-DD or DD/MM/YYYY), or empty string.',
+                  },
+                  issuePlace: {
+                    type: 'string',
+                    description: 'Issuing governorate/office in Arabic (e.g. عدن), or empty string.',
+                  },
+                  expiryDate: {
+                    type: 'string',
+                    description: 'Expiry date if printed, or empty string.',
+                  },
+                  documentType: {
+                    type: 'string',
+                    enum: ['national_id', 'passport', 'driver_license'],
+                    description: 'Detected official document type.',
+                  },
+                  confidence: {
+                    type: 'string',
+                    enum: ['high', 'medium', 'low'],
+                    description: 'Image legibility and extraction confidence.',
+                  },
+                  notes: {
+                    type: 'string',
+                    description: 'Short Arabic note about image clarity or fields needing user review.',
+                  },
+                },
+                required: [
+                  'fullName',
+                  'idNumber',
+                  'birthDate',
+                  'issuePlace',
+                  'expiryDate',
+                  'documentType',
+                  'confidence',
+                  'notes',
+                ],
+              },
             },
-          },
-        });
+          });
 
-        const rawJson = interaction.output_text?.trim();
-        if (!rawJson) {
-          res.status(502).json({
-            error: 'لم يتمكن النظام من قراءة بيانات الصورة. يرجى التقاط صورة أوضح أو إدخال البيانات يدوياً.',
+          const rawText = (interaction.output_text ?? '').trim();
+          const cleanedJson = rawText
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+
+          if (!cleanedJson) {
+            lastErr = new Error('Empty OCR output');
+            continue;
+          }
+
+          const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+          res.json({
+            fullName: String(parsed.fullName ?? '').slice(0, 120),
+            idNumber: String(parsed.idNumber ?? '').slice(0, 40),
+            birthDate: String(parsed.birthDate ?? '').slice(0, 30),
+            issuePlace: String(parsed.issuePlace ?? '').slice(0, 80),
+            expiryDate: String(parsed.expiryDate ?? '').slice(0, 30),
+            documentType:
+              parsed.documentType === 'passport' || parsed.documentType === 'driver_license'
+                ? parsed.documentType
+                : 'national_id',
+            confidence:
+              parsed.confidence === 'high' || parsed.confidence === 'low'
+                ? parsed.confidence
+                : 'medium',
+            notes: String(parsed.notes ?? '').slice(0, 300),
           });
           return;
+        } catch (err) {
+          lastErr = err;
+          console.warn(`OCR model ${modelName} failed:`, err instanceof Error ? err.message : err);
         }
-
-        const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-        res.json({
-          fullName: String(parsed.fullName ?? '').slice(0, 120),
-          idNumber: String(parsed.idNumber ?? '').slice(0, 40),
-          birthDate: String(parsed.birthDate ?? '').slice(0, 30),
-          issuePlace: String(parsed.issuePlace ?? '').slice(0, 80),
-          expiryDate: String(parsed.expiryDate ?? '').slice(0, 30),
-          documentType:
-            parsed.documentType === 'passport' || parsed.documentType === 'driver_license'
-              ? parsed.documentType
-              : 'national_id',
-          confidence:
-            parsed.confidence === 'high' || parsed.confidence === 'low'
-              ? parsed.confidence
-              : 'medium',
-          notes: String(parsed.notes ?? '').slice(0, 300),
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Upstream OCR error';
-        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-          res.status(429).json({
-            error: 'تم تجاوز حد الطلبات المؤقت لقراءة البطاقة. يمكنك المحاولة بعد قليل أو إدخال البيانات يدوياً.',
-          });
-          return;
-        }
-        res.status(500).json({
-          error: 'حدث خطأ أثناء معالجة صورة البطاقة. يمكنك مراجعة الصورة أو إدخال البيانات يدوياً.',
-        });
       }
+
+      const msg = lastErr instanceof Error ? lastErr.message : 'Upstream OCR error';
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'تم تجاوز حد الطلبات المؤقت لقراءة البطاقة. يمكنك المحاولة بعد قليل أو إدخال البيانات يدوياً.',
+        });
+        return;
+      }
+      if (msg.includes('503') || msg.includes('service_unavailable')) {
+        res.status(503).json({
+          error: 'الخدمة تشهد ضغطاً مؤقتاً الآن. يرجى المحاولة بعد لحظات أو إدخال البيانات يدوياً.',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'حدث خطأ أثناء معالجة صورة البطاقة. يمكنك مراجعة الصورة أو إدخال البيانات يدوياً.',
+      });
     }
   );
 

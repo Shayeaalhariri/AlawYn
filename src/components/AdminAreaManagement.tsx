@@ -606,7 +606,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             type="button"
             onClick={handleSeedAden}
             disabled={seeding || !isOnline}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/60 disabled:opacity-50 whitespace-nowrap transition-colors"
           >
             {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
             <span>تثبيت مناطق وفروع عدن الأساسية</span>
@@ -617,7 +617,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
               type="button"
               onClick={startNewArea}
               disabled={!isOnline}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-bold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
             >
               <Plus className="h-4 w-4" />
               <span>إضافة منطقة جديدة</span>
@@ -627,7 +627,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
               type="button"
               onClick={startNewPlace}
               disabled={!isOnline || !selectedParentArea}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-bold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
             >
               <Plus className="h-4 w-4" />
               <span>إضافة فرع / شارع / معلم</span>
@@ -638,8 +638,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={!isOnline}
-            className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             title="تحديث"
+            aria-label="تحديث"
           >
             <RefreshCw className="h-4 w-4" />
           </button>
@@ -647,16 +648,16 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
       </div>
 
       {/* Sub-Tabs */}
-      <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
+      <div className="inline-flex rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
         <button
           type="button"
           onClick={() => {
             setSectionTab('areas');
             setEditingPlace(null);
           }}
-          className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+          className={`min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
             sectionTab === 'areas'
-              ? 'bg-teal-800 text-white'
+              ? 'bg-teal-700 dark:bg-teal-600 text-white'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
@@ -668,9 +669,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             setSectionTab('places');
             setEditingArea(null);
           }}
-          className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+          className={`min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
             sectionTab === 'places'
-              ? 'bg-teal-800 text-white'
+              ? 'bg-teal-700 dark:bg-teal-600 text-white'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
@@ -784,21 +785,22 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             editingArea ? (
               <form
                 onSubmit={handleSaveArea}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4"
               >
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
                       {isNew ? 'معالج إضافة منطقة جديدة' : `تعديل منطقة: ${editingArea.name}`}
                     </h2>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       نتحقق معك خطوة بخطوة لضمان عدم تكرار الاسم أو خطأ الإحداثيات
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setEditingArea(null)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="إغلاق"
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -817,7 +819,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                           key={sug.nameEn}
                           type="button"
                           onClick={() => applySuggestion(sug)}
-                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-700 hover:text-teal-800 dark:hover:text-teal-300 transition-colors"
+                          className="min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-700 hover:text-teal-800 dark:hover:text-teal-300 transition-colors"
                         >
                           + {sug.name}
                         </button>
@@ -839,7 +841,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                       placeholder="مثال: العريش"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
                   <div>
@@ -853,7 +855,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                       placeholder="Al-Areesh"
                       value={nameEn}
                       onChange={(e) => setNameEn(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
                 </div>
@@ -877,7 +879,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                       required
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
                   <div>
@@ -891,7 +893,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                       step={100}
                       value={radiusMeters}
                       onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                 </div>
@@ -906,11 +908,11 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                     placeholder="معالم المنطقة أو الشارع الرئيسي"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
 
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+                <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                       إحداثيات المركز والحدود:
@@ -944,7 +946,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[10px] text-slate-500 mb-0.5">خط العرض (Lat)</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">خط العرض (Lat)</label>
                       <input
                         type="number"
                         step="0.0001"
@@ -954,11 +956,11 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                           setCenterLat(Number(e.target.value));
                           setCenterPicked(true);
                         }}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono-tabular"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white font-mono-tabular"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-500 mb-0.5">خط الطول (Lng)</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">خط الطول (Lng)</label>
                       <input
                         type="number"
                         step="0.0001"
@@ -968,7 +970,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                           setCenterLng(Number(e.target.value));
                           setCenterPicked(true);
                         }}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono-tabular"
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white font-mono-tabular"
                       />
                     </div>
                   </div>
@@ -1015,7 +1017,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                   )}
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
                   <div className="font-bold text-slate-700 dark:text-slate-300 mb-1">
                     قائمة التحقق قبل الحفظ:
                   </div>
@@ -1039,7 +1041,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                       type="checkbox"
                       checked={includeCoreAdenOnFirstSave}
                       onChange={(e) => setIncludeCoreAdenOnFirstSave(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded text-teal-800"
+                      className="mt-0.5 h-4 w-4 rounded text-teal-700"
                     />
                     <span>تثبيت مديريات عدن الـ 8 الأساسية مع هذه المنطقة حتى تظل كلها ظاهرة على الخريطة.</span>
                   </label>
@@ -1052,19 +1054,20 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                         key={c}
                         type="button"
                         onClick={() => setColor(c)}
-                        className={`h-6 w-6 rounded-full border-2 ${
+                        aria-label={`لون ${c}`}
+                        className={`h-7 w-7 rounded-lg border-2 ${
                           color === c ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent'
                         }`}
                         style={{ backgroundColor: c }}
                       />
                     ))}
                   </div>
-                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[44px]">
                     <input
                       type="checkbox"
                       checked={isActive}
                       onChange={(e) => setIsActive(e.target.checked)}
-                      className="h-4 w-4 rounded text-teal-800"
+                      className="h-4 w-4 rounded text-teal-700"
                     />
                     <span>منطقة نشطة</span>
                   </label>
@@ -1074,7 +1077,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                   <button
                     type="submit"
                     disabled={saving || !validationState.canSubmit}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-2.5 text-sm font-bold disabled:opacity-40"
+                    className="min-h-[48px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 text-sm font-bold disabled:opacity-40 transition-colors"
                   >
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                     <span>حفظ المنطقة على الخريطة</span>
@@ -1082,30 +1085,30 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingArea(null)}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                    className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
                     إلغاء
                   </button>
                 </div>
               </form>
             ) : (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                     المناطق المحفوظة ({areas.length})
                   </span>
                   <button
                     type="button"
                     onClick={startNewArea}
                     disabled={!isOnline}
-                    className="text-xs font-bold text-teal-800 dark:text-teal-400 hover:underline disabled:opacity-40"
+                    className="min-h-[40px] text-xs font-bold text-teal-800 dark:text-teal-400 hover:underline disabled:opacity-40"
                   >
                     + إضافة منطقة
                   </button>
                 </div>
                 {areas.length === 0 ? (
                   <div className="p-6 text-center space-y-3">
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       تظهر المديريات الـ 8 الأساسية على الخريطة الآن. يمكنك تثبيتها بضغطة زر أو إضافة مناطق أخرى مخصصة.
                     </p>
                   </div>
@@ -1121,7 +1124,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span
-                                className="h-2.5 w-2.5 rounded-full shrink-0"
+                                className="h-3 w-3 rounded-sm shrink-0"
                                 style={{ backgroundColor: area.color || '#0B4F4A' }}
                               />
                               <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -1131,7 +1134,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                                 <span className="text-[11px] text-rose-600 font-semibold">معطّلة</span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
                               <span>{subCount} فروع ومعالم</span>
                               <span>·</span>
                               <span className="font-mono-tabular">
@@ -1147,7 +1150,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                                 setSelectedParentAreaId(area.id);
                                 setSectionTab('places');
                               }}
-                              className="px-2.5 py-1.5 rounded-lg border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/40 text-[11px] font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100"
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/40 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 whitespace-nowrap transition-colors"
                             >
                               الفروع
                             </button>
@@ -1155,8 +1158,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                               type="button"
                               disabled={!isOnline}
                               onClick={() => startEditArea(area)}
-                              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
                               title="تعديل"
+                              aria-label="تعديل المنطقة"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
@@ -1164,8 +1168,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                               type="button"
                               disabled={!isOnline}
                               onClick={() => setConfirmDelete(area)}
-                              className="p-2 rounded-lg border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40"
+                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-xl border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40 transition-colors"
                               title="حذف"
+                              aria-label="حذف المنطقة"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1181,23 +1186,24 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             /* Guided Place (Branch/Street/Landmark) Form */
             <form
               onSubmit={handleSavePlace}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+              className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4"
             >
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                 <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
                     {isNewPlace
                       ? `إضافة فرع أو معلم في «${selectedParentArea?.name}»`
                       : `تعديل: ${editingPlace.name}`}
                   </h2>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     انقر على الخريطة لتحديد الموقع الدقيق لهذا الفرع أو الشارع
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingPlace(null)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="إغلاق"
+                  className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1216,7 +1222,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                     placeholder="مثال: شارع الفنادق أو البنجسار"
                     value={placeName}
                     onChange={(e) => setPlaceName(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -1226,7 +1232,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                   <select
                     value={placeCategory}
                     onChange={(e) => setPlaceCategory(e.target.value as AreaPlaceCategory)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     <option value="branch">حي / فرع</option>
                     <option value="street">شارع</option>
@@ -1253,17 +1259,17 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                   placeholder="وصف واضح يساعد الراكب والسائق"
                   value={placeDesc}
                   onChange={(e) => setPlaceDesc(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                 />
               </div>
 
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
                   إحداثيات الموقع على الخريطة (انقر على الخريطة للتعيين):
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10px] text-slate-500 mb-0.5">خط العرض (Lat)</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">خط العرض (Lat)</label>
                     <input
                       type="number"
                       step="0.0001"
@@ -1273,11 +1279,11 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                         setPlaceLat(Number(e.target.value));
                         setPlacePointPicked(true);
                       }}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500 mb-0.5">خط الطول (Lng)</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">خط الطول (Lng)</label>
                     <input
                       type="number"
                       step="0.0001"
@@ -1287,7 +1293,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                         setPlaceLng(Number(e.target.value));
                         setPlacePointPicked(true);
                       }}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                 </div>
@@ -1330,7 +1336,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
                 <div className="font-bold text-slate-700 dark:text-slate-300 mb-1">
                   قائمة التحقق قبل الحفظ:
                 </div>
@@ -1350,18 +1356,18 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                     type="checkbox"
                     checked={includeDefaultPlacesOnFirstSave}
                     onChange={(e) => setIncludeDefaultPlacesOnFirstSave(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded text-teal-800"
+                    className="mt-0.5 h-4 w-4 rounded text-teal-700"
                   />
                   <span>تثبيت الفروع الافتراضية لمنطقة «{selectedParentArea?.name}» مع هذا الفرع حتى تبقى ظاهرة.</span>
                 </label>
               )}
 
-              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer min-h-[44px]">
                 <input
                   type="checkbox"
                   checked={placeIsActive}
                   onChange={(e) => setPlaceIsActive(e.target.checked)}
-                  className="h-4 w-4 rounded text-teal-800"
+                  className="h-4 w-4 rounded text-teal-700"
                 />
                 <span>مفعّل للركاب</span>
               </label>
@@ -1370,7 +1376,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                 <button
                   type="submit"
                   disabled={saving || !placeValidation.canSubmit}
-                  className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-2.5 text-sm font-bold disabled:opacity-40"
+                  className="min-h-[48px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 text-sm font-bold disabled:opacity-40 transition-colors"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                   <span>حفظ الفرع / المعلم</span>
@@ -1378,7 +1384,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingPlace(null)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                  className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   إلغاء
                 </button>
@@ -1386,31 +1392,31 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
             </form>
           ) : (
             /* Parent Area Selector + Places List */
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Building2 className="h-4 w-4 text-teal-800 dark:text-teal-400" />
+                  <span className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Building2 className="h-4 w-4 text-teal-700 dark:text-teal-400" />
                     <span>فروع ومعالم المنطقة</span>
                   </span>
                   <button
                     type="button"
                     onClick={startNewPlace}
                     disabled={!isOnline || !selectedParentArea}
-                    className="text-xs font-bold text-teal-800 dark:text-teal-400 hover:underline disabled:opacity-40"
+                    className="min-h-[40px] text-xs font-bold text-teal-800 dark:text-teal-400 hover:underline disabled:opacity-40"
                   >
                     + إضافة فرع جديد
                   </button>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                     اختر المنطقة المراد عرض أو إضافة فروعها:
                   </label>
                   <select
                     value={selectedParentAreaId}
                     onChange={(e) => setSelectedParentAreaId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
                   >
                     {displayAreasOnMap.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -1425,7 +1431,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                     type="button"
                     disabled={seeding || !isOnline}
                     onClick={() => handleSeedAreaPlacesOnly(selectedParentAreaId)}
-                    className="w-full rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/40 py-2 text-[11px] font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100"
+                    className="min-h-[44px] w-full rounded-xl border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/40 py-2 text-xs font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors"
                   >
                     تثبيت الفروع الافتراضية لـ «{selectedParentArea?.name}» في قاعدة البيانات
                   </button>
@@ -1433,7 +1439,7 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
               </div>
 
               {effectivePlacesForParent.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">
+                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   لا توجد فروع مضافة داخل «{selectedParentArea?.name}» بعد. اضغط «+ إضافة فرع جديد» لتعريف شوارعها ومعالمها.
                 </div>
               ) : (
@@ -1446,15 +1452,15 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                         className="p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                               {place.name}
                             </span>
-                            <span className="text-[10px] rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-slate-600 dark:text-slate-300">
-                              {AREA_PLACE_CATEGORY_LABELS[place.category]}
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              · {AREA_PLACE_CATEGORY_LABELS[place.category]}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-500 font-mono-tabular mt-0.5 flex items-center gap-2">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5 flex items-center gap-2">
                             <MapPin className="h-3 w-3 shrink-0" />
                             <span>
                               {place.lat.toFixed(4)}, {place.lng.toFixed(4)}
@@ -1472,8 +1478,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                             type="button"
                             disabled={!isOnline}
                             onClick={() => startEditPlace(place)}
-                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
                             title="تعديل"
+                            aria-label="تعديل الفرع"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
@@ -1482,8 +1489,9 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
                               type="button"
                               disabled={!isOnline}
                               onClick={() => setConfirmDeletePlace(place)}
-                              className="p-2 rounded-lg border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40"
+                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-xl border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40 transition-colors"
                               title="حذف"
+                              aria-label="حذف الفرع"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1501,9 +1509,10 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
 
       {/* Confirm Delete Area Modal */}
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">تأكيد حذف المنطقة</h3>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl pb-safe">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3 sm:hidden" />
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">تأكيد حذف المنطقة</h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
               هل تريد حذف منطقة <strong>{confirmDelete.name}</strong> من خريطة عدن؟
             </p>
@@ -1511,14 +1520,14 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmDeleteArea}
-                className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold"
+                className="min-h-[48px] flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold transition-colors"
               >
                 نعم، احذف
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(null)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 إلغاء
               </button>
@@ -1529,9 +1538,10 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
 
       {/* Confirm Delete Place Modal */}
       {confirmDeletePlace && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl pb-safe">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3 sm:hidden" />
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
               تأكيد حذف الفرع / المعلم
             </h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
@@ -1541,14 +1551,14 @@ export const AdminAreaManagement: React.FC<AdminAreaManagementProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmDeletePlace}
-                className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold"
+                className="min-h-[48px] flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold transition-colors"
               >
                 نعم، احذف
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeletePlace(null)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 إلغاء
               </button>

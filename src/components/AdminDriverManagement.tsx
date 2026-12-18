@@ -455,7 +455,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & KPI Cards */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
@@ -470,7 +470,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               type="button"
               disabled={!isOnline}
               onClick={() => openCreateModal()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <Plus className="h-4 w-4" />
               <span>إضافة سائق جديد مباشرة</span>
@@ -479,46 +479,46 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="text-[11px] text-slate-500">إجمالي المسجلين</div>
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">إجمالي المسجلين</div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
-              {counts.total}
+              {counts.total.toLocaleString('en-US')}
             </div>
           </div>
-          <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 p-3.5">
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 p-3.5">
             <div className="text-[11px] text-amber-800 dark:text-amber-300">بانتظار المراجعة</div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-amber-800 dark:text-amber-300">
-              {counts.pending}
+              {counts.pending.toLocaleString('en-US')}
             </div>
           </div>
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5">
+          <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5">
             <div className="text-[11px] text-emerald-800 dark:text-emerald-300">سائقون معتمدون</div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-emerald-700 dark:text-emerald-400">
-              {counts.approved}
+              {counts.approved.toLocaleString('en-US')}
             </div>
           </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="text-[11px] text-slate-500">استكمال / مرفوض</div>
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">استكمال / مرفوض</div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
-              {counts.needsWork}
+              {counts.needsWork.toLocaleString('en-US')}
             </div>
           </div>
         </div>
       </div>
 
       {feedback && (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">
           {feedback}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
           {errorMsg}
         </div>
       )}
 
       {/* Filters & Search */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -534,9 +534,9 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 key={key}
                 type="button"
                 onClick={() => setFilterStatus(key)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                className={`min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                   filterStatus === key
-                    ? 'bg-teal-800 text-white'
+                    ? 'bg-teal-700 dark:bg-teal-600 text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
@@ -546,43 +546,43 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
           </div>
 
           <div className="relative w-full sm:w-72">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="بحث بالاسم، الكود، الهاتف، اللوحة..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 py-2 text-xs"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 py-2 text-xs text-slate-900 dark:text-white"
             />
           </div>
         </div>
 
         {/* Drivers List */}
         {loading ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>جاري تحميل ملفات السائقين...</span>
           </div>
         ) : filteredDrivers.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
             لا توجد طلبات أو سائقون مطابقون للتصفية الحالية.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {filteredDrivers.map((drv) => (
               <div
                 key={drv.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 hover:border-teal-700/40 transition-colors"
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 hover:border-teal-700/40 transition-colors"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                           {drv.fullName}
                         </span>
-                        <span className="font-mono-tabular text-[11px] font-bold text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 px-2 py-0.5 rounded-md">
-                          {drv.driverCode}
+                        <span className="font-mono-tabular text-xs font-bold text-teal-800 dark:text-teal-300">
+                          · {drv.driverCode}
                         </span>
                       </div>
                       <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular" dir="ltr">
@@ -591,14 +591,14 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     </div>
 
                     <span
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold shrink-0 ${
+                      className={`text-[11px] font-bold shrink-0 ${
                         drv.approvalStatus === 'approved'
                           ? drv.isActive
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
                           : drv.approvalStatus === 'rejected'
-                          ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                          : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-amber-700 dark:text-amber-300'
                       }`}
                     >
                       {drv.approvalStatus === 'approved'
@@ -609,7 +609,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     </span>
                   </div>
 
-                  <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2.5 text-xs space-y-1">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-800 dark:text-slate-200">
                         {VEHICLE_TYPE_LABELS[drv.vehicleType]} — {drv.vehicleModel}
@@ -625,15 +625,15 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-[11px] text-slate-500">
-                    الحالة: <strong>{DRIVER_AVAILABILITY_LABELS[drv.availabilityStatus]}</strong>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    الحالة: <strong className="text-slate-700 dark:text-slate-200">{DRIVER_AVAILABILITY_LABELS[drv.availabilityStatus]}</strong>
                   </span>
                   <div className="flex items-center gap-2">
                     {canManage && (
                       <button
                         type="button"
                         onClick={() => openCreateModal(drv)}
-                        className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
                       >
                         تعديل
                       </button>
@@ -641,7 +641,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpenInspect(drv)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-teal-800 hover:bg-teal-900 text-white px-3 py-1.5 text-[11px] font-bold"
+                      className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors"
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>فحص واعتماد</span>
@@ -657,16 +657,17 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       {/* Inspect & Approval Modal */}
       {inspectedDriver && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
           onClick={() => setInspectedDriver(null)}
         >
           <div
-            className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-5 my-8"
+            className="w-full max-w-3xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-5 sm:my-8 max-h-[92vh] overflow-y-auto pb-safe"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <div className="text-xs font-bold text-teal-800 dark:text-teal-400">
+                <div className="text-xs font-bold text-teal-800 dark:text-teal-400 font-mono-tabular">
                   ملف التحقق من السائق · {inspectedDriver.driverCode}
                 </div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
@@ -676,7 +677,8 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectedDriver(null)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="إغلاق"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -788,7 +790,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
                   placeholder="مثال: البيانات مطابقة للبطاقة الشخصية، أو يرجى توضيح صورة اللوحة..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -800,7 +802,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                         type="button"
                         disabled={reviewing || !isOnline}
                         onClick={() => handleReviewAction('approved', true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-xs font-bold disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>اعتماد وتفعيل السائق</span>
@@ -810,7 +812,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                         type="button"
                         disabled={reviewing || !isOnline}
                         onClick={() => handleReviewAction('needs_completion', false)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-500 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
                       >
                         <AlertCircle className="h-3.5 w-3.5" />
                         <span>طلب استكمال بيانات</span>
@@ -820,7 +822,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                         type="button"
                         disabled={reviewing || !isOnline}
                         onClick={() => handleReviewAction('rejected', false)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-rose-500 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         <span>رفض الطلب</span>
@@ -835,7 +837,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                       onClick={() =>
                         handleReviewAction('approved', !inspectedDriver.isActive)
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
                     >
                       <Clock className="h-3.5 w-3.5" />
                       <span>
@@ -850,7 +852,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     type="button"
                     disabled={reviewing || !isOnline}
                     onClick={() => handleDeleteDriver(inspectedDriver)}
-                    className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap transition-colors"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>حذف الملف</span>
@@ -865,17 +867,18 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       {/* Direct Admin Create / Edit Driver Modal */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
           onClick={() => setShowCreateModal(false)}
         >
           <form
             onSubmit={handleSaveModalDriver}
-            className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-4 my-8"
+            className="w-full max-w-3xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-4 sm:my-8 max-h-[92vh] overflow-y-auto pb-safe"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-white">
-                <ShieldCheck className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+                <ShieldCheck className="h-5 w-5 text-teal-700 dark:text-teal-400" />
                 <span>
                   {editingDriver ? `تعديل ملف السائق (${editingDriver.driverCode})` : 'إضافة سائق جديد مباشرة'}
                 </span>
@@ -883,7 +886,8 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="إغلاق"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -897,7 +901,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 <select
                   value={linkedUserUid}
                   onChange={(e) => handleLinkUserChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
                 >
                   <option value="">إنشاء سجل سائق مستقل بدون ربط مسبق</option>
                   {usersList
@@ -1027,7 +1031,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     type="button"
                     disabled={!formIdImage || runningOcr || !isOnline}
                     onClick={handleModalOcr}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-2 text-xs font-bold disabled:opacity-50"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-2 text-xs font-bold disabled:opacity-50 transition-colors"
                   >
                     {runningOcr ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1050,11 +1054,11 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 {/* Identity Fields */}
                 <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div>
-                    <label className="block font-bold mb-1">نوع الوثيقة</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">نوع الوثيقة</label>
                     <select
                       value={formIdType}
                       onChange={(e) => setFormIdType(e.target.value as DriverDocumentType)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
                     >
                       {(Object.keys(DRIVER_DOC_TYPE_LABELS) as DriverDocumentType[]).map((t) => (
                         <option key={t} value={t}>
@@ -1064,7 +1068,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">رقم الهوية / الوثيقة *</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم الهوية / الوثيقة *</label>
                     <input
                       type="text"
                       required
@@ -1072,60 +1076,60 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                       value={formIdNumber}
                       onChange={(e) => setFormIdNumber(e.target.value)}
                       placeholder="01010123456"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-bold mb-1">الاسم الكامل بالبطاقة *</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">الاسم الكامل بالبطاقة *</label>
                     <input
                       type="text"
                       required
                       value={formFullNameOnId || formFullName}
                       onChange={(e) => setFormFullNameOnId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">تاريخ الميلاد</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">تاريخ الميلاد</label>
                     <input
                       type="text"
                       dir="ltr"
                       value={formBirthDate}
                       onChange={(e) => setFormBirthDate(e.target.value)}
                       placeholder="YYYY-MM-DD"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">مكان الإصدار</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">مكان الإصدار</label>
                     <input
                       type="text"
                       value={formIssuePlace}
                       onChange={(e) => setFormIssuePlace(e.target.value)}
                       placeholder="عدن"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">تاريخ الانتهاء</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">تاريخ الانتهاء</label>
                     <input
                       type="text"
                       dir="ltr"
                       value={formExpiryDate}
                       onChange={(e) => setFormExpiryDate(e.target.value)}
                       placeholder="YYYY-MM-DD"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">رقم رخصة القيادة</label>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم رخصة القيادة</label>
                     <input
                       type="text"
                       dir="ltr"
                       value={formLicenseNumber}
                       onChange={(e) => setFormLicenseNumber(e.target.value)}
                       placeholder="اختياري"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                 </div>
@@ -1135,44 +1139,44 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
             {/* 2. Driver Contact, Vehicle & Route Info */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
-                <label className="block font-bold mb-1">اسم السائق الظاهر للركاب *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">اسم السائق الظاهر للركاب *</label>
                 <input
                   type="text"
                   required
                   value={formFullName}
                   onChange={(e) => setFormFullName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">رقم الهاتف *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم الهاتف *</label>
                 <input
                   type="tel"
                   required
                   dir="ltr"
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">رقم الواتساب</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم الواتساب</label>
                 <input
                   type="tel"
                   dir="ltr"
                   value={formWhatsapp}
                   onChange={(e) => setFormWhatsapp(e.target.value)}
                   placeholder="اختياري"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                 />
               </div>
 
               <div>
-                <label className="block font-bold mb-1">المنطقة الرئيسية *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">المنطقة الرئيسية *</label>
                 <select
                   value={formAreaId}
                   onChange={(e) => setFormAreaId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 >
                   {effectiveAreas.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -1182,22 +1186,22 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-bold mb-1">العنوان / الفرزة</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">العنوان / الفرزة</label>
                 <input
                   type="text"
                   value={formAddress}
                   onChange={(e) => setFormAddress(e.target.value)}
                   placeholder="مثال: التواهي - جولة البنجسار"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block font-bold mb-1">نوع المركبة *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">نوع المركبة *</label>
                 <select
                   value={formVehicleType}
                   onChange={(e) => setFormVehicleType(e.target.value as VehicleType)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 >
                   {(Object.keys(VEHICLE_TYPE_LABELS) as VehicleType[]).map((v) => (
                     <option key={v} value={v}>
@@ -1207,40 +1211,40 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block font-bold mb-1">موديل المركبة *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">موديل المركبة *</label>
                 <input
                   type="text"
                   required
                   value={formVehicleModel}
                   onChange={(e) => setFormVehicleModel(e.target.value)}
                   placeholder="باص دباب 2019"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">لون المركبة</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">لون المركبة</label>
                 <input
                   type="text"
                   value={formVehicleColor}
                   onChange={(e) => setFormVehicleColor(e.target.value)}
                   placeholder="أبيض"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block font-bold mb-1">رقم اللوحة *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم اللوحة *</label>
                 <input
                   type="text"
                   required
                   dir="ltr"
                   value={formPlateNumber}
                   onChange={(e) => setFormPlateNumber(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">عدد المقاعد *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">عدد المقاعد *</label>
                 <input
                   type="number"
                   min={1}
@@ -1248,12 +1252,12 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   required
                   value={formSeatCapacity}
                   onChange={(e) => setFormSeatCapacity(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">صورة المركبة (اختياري)</label>
-                <label className="flex items-center justify-center gap-1.5 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold cursor-pointer hover:bg-slate-100">
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">صورة المركبة (اختياري)</label>
+                <label className="flex items-center justify-center gap-1.5 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold text-slate-900 dark:text-white cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
                   <Upload className="h-3.5 w-3.5" />
                   <span>{formVehicleImage ? 'تغيير صورة الباص' : 'رفع صورة الباص'}</span>
                   <input
@@ -1277,7 +1281,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
             )}
 
             <div className="space-y-2 text-xs">
-              <label className="block font-bold">مناطق خط السير</label>
+              <label className="block font-bold text-slate-700 dark:text-slate-300">مناطق خط السير</label>
               <div className="flex flex-wrap gap-1.5">
                 {effectiveAreas.map((area) => {
                   const active = formRouteAreaIds.includes(area.id);
@@ -1286,9 +1290,9 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                       key={area.id}
                       type="button"
                       onClick={() => toggleModalRouteArea(area.id)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                      className={`min-h-[40px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-bold transition-colors whitespace-nowrap ${
                         active
-                          ? 'bg-teal-800 text-white'
+                          ? 'bg-teal-700 dark:bg-teal-600 text-white'
                           : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -1302,23 +1306,23 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="sm:col-span-2">
-                <label className="block font-bold mb-1">خط السير *</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">خط السير *</label>
                 <input
                   type="text"
                   required
                   value={formRouteSummary}
                   onChange={(e) => setFormRouteSummary(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block font-bold mb-1">حالة الاعتماد</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">حالة الاعتماد</label>
                 <select
                   value={formApprovalStatus}
                   disabled={!canApprove}
                   onChange={(e) => setFormApprovalStatus(e.target.value as DriverApprovalStatus)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 >
                   {(Object.keys(DRIVER_APPROVAL_LABELS) as DriverApprovalStatus[]).map((st) => (
                     <option key={st} value={st}>
@@ -1333,14 +1337,14 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold"
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
               >
                 إلغاء
               </button>
               <button
                 type="submit"
                 disabled={savingDriver}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2 text-xs font-bold disabled:opacity-50"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
               >
                 {savingDriver && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{editingDriver ? 'حفظ التعديلات' : 'حفظ وإضافة السائق'}</span>

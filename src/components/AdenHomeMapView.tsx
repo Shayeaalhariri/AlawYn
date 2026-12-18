@@ -37,6 +37,7 @@ import {
   googleProvider,
 } from '../lib/firebase';
 import { useDeviceLocation } from '../hooks/useDeviceLocation';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import {
   DEFAULT_ADEN_AREAS_CATALOG,
   findMatchingArea,
@@ -134,7 +135,8 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
-  const isFirebaseAuthenticated = Boolean(auth.currentUser);
+  const firebaseUser = useFirebaseAuthUser();
+  const isFirebaseAuthenticated = Boolean(firebaseUser);
 
   useEffect(() => {
     let mounted = true;
@@ -484,7 +486,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
     <div className="space-y-5">
       {/* Quick Admin Seed Banner if Firestore areas collection is still empty */}
       {isUsingBaselineFallback && onAreasSeeded && (
-        <div className="rounded-2xl border border-teal-700/30 bg-teal-50/80 dark:bg-teal-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-3xl border border-teal-700/30 bg-teal-50/80 dark:bg-teal-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-teal-900 dark:text-teal-200">
             <strong>مناطق عدن جاهزة للاعتماد:</strong> تظهر حالياً المديريات الـ 8 الأساسية وفروعها بشكل افتراضي. اضغط لحفظها في قاعدة البيانات وإتاحتها للتعديل.
             {seedError && <span className="block text-rose-600 mt-1">{seedError}</span>}
@@ -493,7 +495,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
             type="button"
             onClick={handleQuickSeed}
             disabled={seeding || !isOnline}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 shrink-0"
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 shrink-0 whitespace-nowrap"
           >
             {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
             <span>اعتماد وحفظ مناطق عدن في القاعدة</span>
@@ -504,7 +506,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
       {/* Top Route & GPS Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Origin & Destination Card */}
-        <div className="xl:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5">
+        <div className="xl:col-span-7 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
@@ -684,7 +686,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
         </div>
 
         {/* GPS & Location Freshness Card */}
-        <div className="xl:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div className="xl:col-span-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div
@@ -712,7 +714,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
               type="button"
               onClick={() => locateNow()}
               disabled={location.locating}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3.5 py-2 text-xs font-bold transition-colors disabled:opacity-50 shrink-0 min-h-[40px]"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
               {location.locating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -909,7 +911,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
         </div>
 
         {/* Sub-locations (Branches, Streets, Landmarks, Stations) Panel */}
-        <div className="xl:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5">
+        <div className="xl:col-span-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="text-[11px] font-bold text-teal-800 dark:text-teal-400">
@@ -928,7 +930,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
               <button
                 type="button"
                 onClick={() => onManageAreas(inspectedArea.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/40 px-2.5 py-1.5 text-[11px] font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100"
+                className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-teal-800/25 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-1.5 text-[11px] font-bold text-teal-900 dark:text-teal-200 hover:bg-teal-100 whitespace-nowrap"
               >
                 <Plus className="h-3 w-3" />
                 <span>إضافة فرع</span>
@@ -944,13 +946,13 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
               value={placeSearchQuery}
               onChange={(e) => setPlaceSearchQuery(e.target.value)}
               placeholder={`ابحث داخل ${inspectedArea?.name || 'المنطقة'} (شارع، حي، معلم...)`}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-8 py-2 text-xs"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white pr-8 pl-8 py-2 text-xs"
             />
             {placeSearchQuery && (
               <button
                 type="button"
                 onClick={() => setPlaceSearchQuery('')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1076,7 +1078,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
       {/* Nearest & Matching Approved Drivers (Phase 4) */}
       <div
         id="nearby-drivers-section"
-        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
+        className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1149,7 +1151,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                 type="button"
                 onClick={handleQuickGoogleSignIn}
                 disabled={signingInGoogle}
-                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-1.5 text-xs font-bold disabled:opacity-50 shrink-0"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50 shrink-0 whitespace-nowrap"
               >
                 {signingInGoogle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>ربط بحساب Google</span>
@@ -1297,7 +1299,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedDriverMatch(match)}
-                      className="flex-1 min-h-[40px] rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3 py-2 text-xs font-bold transition-colors"
+                      className="flex-1 min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap"
                     >
                       التفاصيل والطلب
                     </button>
@@ -1306,7 +1308,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                         type="button"
                         onClick={() => setFocusedDriverId(driver.id)}
                         title="تحديد على الخريطة"
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-teal-800 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-teal-800 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <MapPin className="h-4 w-4" />
                       </button>
@@ -1314,7 +1316,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                     <a
                       href={sanitizeTelHref(driver.phone)}
                       aria-label={`اتصال بـ ${driver.fullName}`}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       <Phone className="h-4 w-4" />
                     </a>
@@ -1323,7 +1325,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label={`واتساب ${driver.fullName}`}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-emerald-700/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-emerald-700/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
                     >
                       <MessageCircle className="h-4 w-4" />
                     </a>
@@ -1336,7 +1338,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
       </div>
 
       {/* Active Aden Areas Directory Strip */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">

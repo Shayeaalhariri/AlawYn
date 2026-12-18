@@ -711,12 +711,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "token", "permission", "platform", "userAgent", "notificationsEnabled", "updatedAt"]
+    },
+    "PhoneRegistry": {
+      "title": "PhoneRegistry",
+      "description": "Strict 1:1 phone-number-to-account lock ensuring only one user account can register each phone number.",
+      "type": "object",
+      "properties": {
+        "phoneKey": { "type": "string", "minLength": 7, "maxLength": 15, "pattern": "^[0-9]{7,15}$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authProvider": { "type": "string", "enum": ["google", "phone"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneKey", "ownerUid", "authProvider", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Authenticated user profiles with strict owner and authorized admin/moderator access."
+    },
+    "/phone_registry/{phoneKey}": {
+      "schema": { "$ref": "#/entities/PhoneRegistry" },
+      "description": "Unique 1:1 phone number ownership registry preventing duplicate accounts per phone number."
     },
     "/moderators/{userId}": {
       "schema": { "$ref": "#/entities/Moderator" },

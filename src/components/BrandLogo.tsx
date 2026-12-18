@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import brandMarkImg from '../assets/images/alawayn_brand_mark_1797395133676.jpg';
 
 interface BrandLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -13,24 +14,24 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   const dims =
     size === 'sm'
-      ? 'h-9 w-9 rounded-lg'
+      ? 'h-9 w-9 rounded-xl'
       : size === 'lg'
-      ? 'h-16 w-16 rounded-2xl'
+      ? 'h-14 w-14 rounded-2xl'
       : 'h-11 w-11 rounded-xl';
 
   return (
     <div className="flex items-center gap-3 shrink-0">
       {!imgError ? (
         <img
-          src="/src/assets/images/alawayn_brand_mark_1797395133676.jpg"
+          src={brandMarkImg}
           alt="شعار على وين"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
-          className={`${dims} object-cover border border-teal-900/15 dark:border-teal-500/20 shrink-0`}
+          className={`${dims} object-cover ring-1 ring-teal-900/15 dark:ring-teal-400/25 shrink-0`}
         />
       ) : (
         <div
-          className={`${dims} bg-teal-900 text-amber-300 flex items-center justify-center font-display font-extrabold text-lg shrink-0`}
+          className={`${dims} bg-gradient-to-br from-teal-700 to-teal-900 text-amber-300 flex items-center justify-center font-display font-extrabold text-lg shrink-0 ring-1 ring-teal-500/20`}
         >
           ع
         </div>
@@ -44,7 +45,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           >
             على وين
           </span>
-          <span className="text-xs font-medium text-teal-800 dark:text-teal-400">
+          <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             Ala Wayn
           </span>
         </div>

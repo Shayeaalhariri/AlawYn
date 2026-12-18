@@ -11,7 +11,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { auth, formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { DEFAULT_ADEN_AREAS_CATALOG } from '../services/areaLocationService';
 import {
   deletePricingRule,
@@ -89,7 +90,8 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
   const [notes, setNotes] = useState('');
   const [isActive, setIsActive] = useState(true);
 
-  const isFirebaseAuthed = Boolean(auth.currentUser);
+  const firebaseUser = useFirebaseAuthUser();
+  const isFirebaseAuthed = Boolean(firebaseUser);
   const isBaselineOnly = pricingRules.length > 0 && pricingRules.every((r) => r.createdBy === 'system');
 
   const openCreateForm = () => {
@@ -227,11 +229,11 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
   return (
     <div className="space-y-5">
       {/* Header Card */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Coins className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+              <Coins className="h-5 w-5 text-teal-700 dark:text-teal-400" />
               <span>إدارة التسعير الرسمي للمشاوير في عدن</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -247,7 +249,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 await onRefresh().finally(() => setLoadingRefresh(false));
               }}
               disabled={loadingRefresh}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingRefresh ? 'animate-spin' : ''}`} />
               <span>تحديث</span>
@@ -257,7 +259,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               type="button"
               onClick={openCreateForm}
               disabled={!isOnline || !isFirebaseAuthed}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-4 py-2 text-xs font-bold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <Plus className="h-4 w-4" />
               <span>إضافة تسعيرة مسار</span>
@@ -266,7 +268,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
         </div>
 
         {isBaselineOnly && (
-          <div className="rounded-xl border border-teal-700/30 bg-teal-50/70 dark:bg-teal-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="rounded-2xl border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="text-teal-900 dark:text-teal-200">
               <strong>مصفوفة عدن القياسية جاهزة:</strong> تُعرض الآن الأسعار الاسترشادية الافتراضية. اضغط لاعتمادها وحفظها في قاعدة البيانات الرسمية.
             </div>
@@ -274,7 +276,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               type="button"
               onClick={handleSeedDefaults}
               disabled={seeding || !isOnline || !isFirebaseAuthed}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3.5 py-2 font-bold disabled:opacity-50 shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 font-bold disabled:opacity-50 shrink-0 whitespace-nowrap transition-colors"
             >
               {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               <span>اعتماد مصفوفة عدن في القاعدة</span>
@@ -285,19 +287,20 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           <div className="sm:col-span-7 relative">
-            <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث باسم منطقة الانطلاق أو الوصول..."
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-9 pl-8 py-2.5 text-xs"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-9 pl-9 py-2.5 text-xs text-slate-900 dark:text-white"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="مسح البحث"
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -308,7 +311,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
             <select
               value={scopeFilter}
               onChange={(e) => setScopeFilter(e.target.value as 'all_scopes' | PricingVehicleScope)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-900 dark:text-white"
             >
               <option value="all_scopes">كل فئات المركبات</option>
               {(Object.keys(VEHICLE_SCOPE_LABELS) as PricingVehicleScope[]).map((k) => (
@@ -338,10 +341,10 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
       {showForm && (
         <form
           onSubmit={handleSaveRule}
-          className="rounded-2xl border border-teal-700/30 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm"
+          className="rounded-3xl border border-teal-700/30 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 shadow-sm"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               {editingRule && editingRule.createdBy !== 'system'
                 ? 'تعديل تسعيرة المسار الرسمية'
                 : 'إضافة تسعيرة رسمية جديدة'}
@@ -349,7 +352,8 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
             <button
               type="button"
               onClick={() => setShowForm(false)}
-              className="text-slate-400 hover:text-slate-700"
+              aria-label="إغلاق النموذج"
+              className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
@@ -363,7 +367,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               <select
                 value={originAreaId}
                 onChange={(e) => setOriginAreaId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-slate-900 dark:text-white"
               >
                 {effectiveAreas.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -380,7 +384,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               <select
                 value={destinationAreaId}
                 onChange={(e) => setDestinationAreaId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-slate-900 dark:text-white"
               >
                 {effectiveAreas.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -397,7 +401,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               <select
                 value={vehicleType}
                 onChange={(e) => setVehicleType(e.target.value as PricingVehicleScope)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-slate-900 dark:text-white"
               >
                 {(Object.keys(VEHICLE_SCOPE_LABELS) as PricingVehicleScope[]).map((k) => (
                   <option key={k} value={k}>
@@ -419,7 +423,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 required
                 value={baseFareYer}
                 onChange={(e) => setBaseFareYer(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
               />
             </div>
 
@@ -433,7 +437,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 required
                 value={perKmYer}
                 onChange={(e) => setPerKmYer(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
               />
             </div>
 
@@ -447,7 +451,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 required
                 value={minFareYer}
                 onChange={(e) => setMinFareYer(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
               />
             </div>
 
@@ -461,7 +465,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 required
                 value={maxFareYer}
                 onChange={(e) => setMaxFareYer(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
               />
             </div>
 
@@ -476,7 +480,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 required
                 value={estimatedMinutes}
                 onChange={(e) => setEstimatedMinutes(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
               />
             </div>
           </div>
@@ -492,16 +496,16 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="مثال: تشمل جولة كالتكس والشارع الرئيسي"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
               />
             </div>
 
-            <label className="sm:col-span-3 inline-flex items-center gap-2 pt-4 cursor-pointer font-bold text-slate-700 dark:text-slate-300">
+            <label className="sm:col-span-3 inline-flex items-center gap-2 pt-4 cursor-pointer font-bold text-slate-700 dark:text-slate-300 min-h-[44px]">
               <input
                 type="checkbox"
                 checked={isActive}
                 onChange={(e) => setIsActive(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-800"
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
               />
               <span>تسعيرة مفعّلة</span>
             </label>
@@ -511,14 +515,14 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
             <button
               type="button"
               onClick={() => setShowForm(false)}
-              className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+              className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
             >
               إلغاء
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2 text-xs font-bold disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap transition-colors"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>حفظ التسعيرة</span>
@@ -532,21 +536,21 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
         {filteredRules.map((rule) => (
           <div
             key={rule.id}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3"
+            className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-3"
           >
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     {rule.originAreaName} ↔ {rule.destinationAreaName}
                   </h3>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {VEHICLE_SCOPE_LABELS[rule.vehicleType]} · ~{rule.estimatedMinutes} دقيقة
+                    {VEHICLE_SCOPE_LABELS[rule.vehicleType]} · ~{rule.estimatedMinutes.toLocaleString('en-US')} دقيقة
                   </div>
                 </div>
 
                 <span
-                  className={`text-[11px] font-bold ${
+                  className={`text-[11px] font-bold shrink-0 ${
                     rule.isActive
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-slate-400'
@@ -556,23 +560,23 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5 text-xs font-mono-tabular">
+              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3 text-xs font-mono-tabular">
                 <div>
-                  <div className="text-[10px] text-slate-500">أساسية</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">أساسية</div>
                   <div className="font-extrabold text-teal-800 dark:text-teal-300">
                     {rule.baseFareYer.toLocaleString('en-US')} ر.ي
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-500">لكل كم</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">لكل كم</div>
                   <div className="font-bold text-slate-800 dark:text-slate-200">
-                    +{rule.perKmYer} ر.ي
+                    +{rule.perKmYer.toLocaleString('en-US')} ر.ي
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-500">النطاق المعتمد</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">النطاق المعتمد</div>
                   <div className="font-bold text-slate-800 dark:text-slate-200">
-                    {rule.minFareYer}–{rule.maxFareYer}
+                    {rule.minFareYer.toLocaleString('en-US')}–{rule.maxFareYer.toLocaleString('en-US')}
                   </div>
                 </div>
               </div>
@@ -584,8 +588,8 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <span className="text-[11px] text-slate-400">
+            <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 {rule.createdBy === 'system' ? 'مسودة قياسية (غير معتمدة بعد)' : 'معتمدة في القاعدة'}
               </span>
 
@@ -594,7 +598,7 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                   type="button"
                   onClick={() => openEditForm(rule)}
                   disabled={!isOnline || !isFirebaseAuthed}
-                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                  className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
                   <span>{rule.createdBy === 'system' ? 'اعتماد وتعديل' : 'تعديل'}</span>
@@ -607,14 +611,14 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                         type="button"
                         onClick={() => handleDeleteRule(rule)}
                         disabled={deletingId === rule.id}
-                        className="min-h-[36px] rounded-lg bg-rose-700 hover:bg-rose-800 text-white px-2.5 py-1.5 font-bold"
+                        className="min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-800 text-white px-3 py-1.5 font-bold whitespace-nowrap"
                       >
                         {deletingId === rule.id ? 'حذف...' : 'تأكيد'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1.5 font-bold"
+                        className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap"
                       >
                         إلغاء
                       </button>
@@ -624,9 +628,9 @@ export const AdminPricingManagement: React.FC<AdminPricingManagementProps> = ({
                       type="button"
                       onClick={() => setConfirmDeleteId(rule.id)}
                       aria-label="حذف التسعيرة"
-                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   ))}
               </div>

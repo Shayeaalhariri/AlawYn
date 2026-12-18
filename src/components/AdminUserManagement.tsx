@@ -242,28 +242,28 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
     <div className="space-y-6">
       {/* Summary KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">إجمالي المستخدمين</div>
           <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white font-mono-tabular">
-            {stats.total}
+            {stats.total.toLocaleString('en-US')}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">الحسابات النشطة</div>
           <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 font-mono-tabular">
-            {stats.active}
+            {stats.active.toLocaleString('en-US')}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">المشرفون المعينون</div>
           <div className="mt-1 text-2xl font-extrabold text-teal-800 dark:text-teal-400 font-mono-tabular">
-            {stats.moderators}
+            {stats.moderators.toLocaleString('en-US')}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">الحسابات الموقوفة</div>
           <div className="mt-1 text-2xl font-extrabold text-rose-700 dark:text-rose-400 font-mono-tabular">
-            {stats.suspended}
+            {stats.suspended.toLocaleString('en-US')}
           </div>
         </div>
       </div>
@@ -271,14 +271,14 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
       {/* Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         {isSuperAdmin ? (
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-xl">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-2xl">
             <button
               type="button"
               onClick={() => setActiveTab('users')}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap ${
                 activeTab === 'users'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               جميع المستخدمين ({users.length})
@@ -286,17 +286,17 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('moderators')}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap ${
                 activeTab === 'moderators'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               المشرفون والصلاحيات ({moderators.length})
             </button>
           </div>
         ) : (
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
             سجل المستخدمين المسجلين
           </h2>
         )}
@@ -305,7 +305,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
           type="button"
           onClick={loadData}
           disabled={loading || !isOnline}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+          className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث القائمة</span>
@@ -313,35 +313,35 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
           {errorMsg}
         </div>
       )}
 
       {successMsg && (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">
           {successMsg}
         </div>
       )}
 
       {activeTab === 'users' ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           {/* Filters */}
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col md:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="h-4 w-4 text-slate-400 absolute right-3.5 top-3" />
+              <Search className="h-4 w-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 placeholder="ابحث بالاسم أو رقم الهاتف أو البريد..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-700"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-10 pl-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-700"
               />
             </div>
             <select
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white"
             >
               <option value="all">جميع الأدوار</option>
               <option value="passenger">راكب</option>
@@ -352,7 +352,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | UserStatus)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white"
             >
               <option value="all">جميع الحالات</option>
               <option value="active">نشط</option>
@@ -433,7 +433,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                                 disabled={!isOnline}
                                 onClick={() => openEditUser(u)}
                                 title="تعديل أو إيقاف"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap transition-colors"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
                                 <span>تعديل / إيقاف</span>
@@ -446,7 +446,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                                   disabled={!isOnline}
                                   onClick={() => openModeratorModal(u)}
                                   title="تعيين كمشرف أو تعديل صلاحياته"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/50 px-2.5 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 disabled:opacity-40"
+                                  className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-teal-700/25 bg-teal-50/70 dark:bg-teal-950/50 px-3 py-1.5 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 disabled:opacity-40 whitespace-nowrap transition-colors"
                                 >
                                   <Shield className="h-3.5 w-3.5" />
                                   <span>{u.role === 'moderator' ? 'الصلاحيات' : 'ترقية لمشرف'}</span>
@@ -456,7 +456,8 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                                   disabled={!isOnline}
                                   onClick={() => setConfirmDeleteUser(u)}
                                   title="حذف الحساب"
-                                  className="inline-flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-900/50 p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40"
+                                  aria-label="حذف الحساب"
+                                  className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -476,7 +477,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
         /* Moderators & Granular Permissions Tab */
         <div className="space-y-4">
           {moderators.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
               <Shield className="h-8 w-8 mx-auto text-slate-400" />
               <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
                 لا يوجد مشرفون معينون بعد
@@ -490,7 +491,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
               {moderators.map((mod) => (
                 <div
                   key={mod.uid}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4"
+                  className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-3">
@@ -552,7 +553,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                         };
                         openModeratorModal(userObj);
                       }}
-                      className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      className="min-h-[44px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
                     >
                       تعديل الصلاحيات / الإيقاف
                     </button>
@@ -560,7 +561,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                       type="button"
                       disabled={!isOnline}
                       onClick={() => handleRemoveModerator(mod)}
-                      className="rounded-xl border border-rose-200 dark:border-rose-900/50 px-3 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                      className="min-h-[44px] rounded-xl border border-rose-200 dark:border-rose-900/50 px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 whitespace-nowrap transition-colors"
                     >
                       إلغاء الإشراف
                     </button>
@@ -574,16 +575,18 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
 
       {/* Edit / Suspend User Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
                 تعديل بيانات وحالة: {editingUser.fullName}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingUser(null)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="إغلاق"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -599,7 +602,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                   required
                   value={editForm.fullName}
                   onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -614,7 +617,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                     required
                     value={editForm.phone}
                     onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white font-mono-tabular"
                   />
                 </div>
                 <div>
@@ -627,7 +630,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                     onChange={(e) =>
                       setEditForm((f) => ({ ...f, role: e.target.value as UserRole }))
                     }
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm disabled:opacity-60"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-900 dark:text-white disabled:opacity-60"
                   >
                     <option value="passenger">راكب</option>
                     <option value="driver">سائق</option>
@@ -647,7 +650,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                   type="text"
                   value={editForm.address}
                   onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -670,7 +673,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                         type="button"
                         disabled={editingUser.role === 'super_admin'}
                         onClick={() => setEditForm((f) => ({ ...f, status: item.val }))}
-                        className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition-colors ${
+                        className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
                           editForm.status === item.val
                             ? 'border-teal-700 bg-teal-50 dark:bg-teal-950/60 text-teal-900 dark:text-teal-200'
                             : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
@@ -694,7 +697,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                     required
                     value={editForm.suspendedUntil}
                     onChange={(e) => setEditForm((f) => ({ ...f, suspendedUntil: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-tabular"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white font-mono-tabular"
                   />
                 </div>
               )}
@@ -711,7 +714,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                     onChange={(e) =>
                       setEditForm((f) => ({ ...f, suspensionReason: e.target.value }))
                     }
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
               )}
@@ -720,7 +723,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                 <button
                   type="submit"
                   disabled={savingEdit}
-                  className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-2.5 text-sm font-bold disabled:opacity-50"
+                  className="min-h-[48px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 text-sm font-bold disabled:opacity-50 transition-colors"
                 >
                   {savingEdit && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>حفظ التعديلات</span>
@@ -728,7 +731,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingUser(null)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300"
+                  className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   إلغاء
                 </button>
@@ -740,11 +743,12 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
 
       {/* Moderator Permissions Modal (Super Admin Only) */}
       {modModalUser && isSuperAdmin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto pb-safe">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
                   تخصيص صلاحيات المشرف: {modModalUser.fullName}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -754,7 +758,8 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
               <button
                 type="button"
                 onClick={() => setModModalUser(null)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="إغلاق"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -767,7 +772,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                   return (
                     <label
                       key={perm.code}
-                      className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-colors ${
+                      className={`flex items-start gap-2.5 rounded-2xl border p-3 cursor-pointer transition-colors ${
                         checked
                           ? 'border-teal-700 bg-teal-50/70 dark:bg-teal-950/50'
                           : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -777,7 +782,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                         type="checkbox"
                         checked={checked}
                         onChange={() => togglePermission(perm.code)}
-                        className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-800"
+                        className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-700"
                       />
                       <div>
                         <div className="text-xs font-bold text-slate-900 dark:text-white">
@@ -802,7 +807,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                     onChange={(e) =>
                       setModStatus(e.target.value as 'active' | 'suspended_temp' | 'suspended_perm')
                     }
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     <option value="active">نشط</option>
                     <option value="suspended_temp">موقوف مؤقتاً</option>
@@ -819,7 +824,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                       required
                       value={modSuspendedUntil}
                       onChange={(e) => setModSuspendedUntil(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono-tabular"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white font-mono-tabular"
                     />
                   </div>
                 )}
@@ -829,7 +834,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                 <button
                   type="submit"
                   disabled={savingMod}
-                  className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white py-2.5 text-sm font-bold disabled:opacity-50"
+                  className="min-h-[48px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 text-sm font-bold disabled:opacity-50 transition-colors"
                 >
                   {savingMod ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -841,7 +846,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                 <button
                   type="button"
                   onClick={() => setModModalUser(null)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300"
+                  className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   إلغاء
                 </button>
@@ -853,9 +858,10 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
 
       {/* Delete User Confirmation Modal */}
       {confirmDeleteUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl pb-safe">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3 sm:hidden" />
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
               تأكيد حذف الحساب
             </h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
@@ -865,14 +871,14 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
               <button
                 type="button"
                 onClick={handleDeleteUser}
-                className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold"
+                className="min-h-[48px] flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white py-2.5 text-sm font-bold transition-colors"
               >
                 نعم، احذف الحساب
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteUser(null)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300"
+                className="min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 تراجع
               </button>

@@ -17,8 +17,11 @@ import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   cacheConversationsList,
   cacheMessagesList,
+  enqueueOfflineOperation,
   getCachedConversationsList,
   getCachedMessagesList,
+  upsertCachedConversation,
+  upsertCachedMessage,
 } from '../lib/offlineDb';
 import type {
   ChatMessageRecord,
@@ -75,13 +78,19 @@ export function subscribeMyConversations(
       return tB - tA;
     });
 
-  if (!navigator.onLine || !auth.currentUser) {
+  const emitCached = () => {
     getCachedConversationsList()
       .then((cached) =>
         onData(sortDesc(cached.filter((c) => c.participantUids.includes(uid))))
       )
       .catch(() => onData([]));
-    return () => {};
+  };
+
+  if (!navigator.onLine || !auth.currentUser) {
+    emitCached();
+    const handler = () => emitCached();
+    window.addEventListener('alawayn:conversations-changed', handler);
+    return () => window.removeEventListener('alawayn:conversations-changed', handler);
   }
 
   const q = query(
@@ -99,11 +108,7 @@ export function subscribeMyConversations(
       onData(list);
     },
     (error) => {
-      getCachedConversationsList()
-        .then((cached) =>
-          onData(sortDesc(cached.filter((c) => c.participantUids.includes(uid))))
-        )
-        .catch(() => {});
+      emitCached();
       if (onError) onError(error);
     }
   );
@@ -121,11 +126,17 @@ export function subscribeConversationMessages(
       return tA - tB;
     });
 
-  if (!navigator.onLine || !auth.currentUser) {
+  const emitCached = () => {
     getCachedMessagesList(conversationId)
       .then((cached) => onData(sortAsc(cached)))
       .catch(() => onData([]));
-    return () => {};
+  };
+
+  if (!navigator.onLine || !auth.currentUser) {
+    emitCached();
+    const handler = () => emitCached();
+    window.addEventListener('alawayn:messages-changed', handler);
+    return () => window.removeEventListener('alawayn:messages-changed', handler);
   }
 
   const q = query(
@@ -143,9 +154,7 @@ export function subscribeConversationMessages(
       onData(list);
     },
     (error) => {
-      getCachedMessagesList(conversationId)
-        .then((cached) => onData(sortAsc(cached)))
-        .catch(() => {});
+      emitCached();
       if (onError) onError(error);
     }
   );
@@ -164,16 +173,71 @@ export interface OpenConversationInput {
 export async function getOrCreateConversation(
   input: OpenConversationInput
 ): Promise<ConversationRecord> {
-  if (!navigator.onLine || !auth.currentUser) {
-    throw new Error('يتطلب فتح المحادثة الفورية اتصالاً بالإنترنت وجلسة سحابية مفعّلة.');
-  }
   if (input.passengerUid === input.driverUid) {
     throw new Error('لا يمكن فتح محادثة مع نفس الحساب.');
   }
 
   const conversationId = buildConversationId(input.passengerUid, input.driverUid);
-  const convRef = doc(db, 'conversations', conversationId);
+  const participants = [input.passengerUid, input.driverUid].sort();
+  const nowIso = new Date().toISOString();
 
+  const buildLocalConv = (existing?: ConversationRecord | null): ConversationRecord => {
+    if (existing) {
+      return input.tripId && input.tripId !== existing.tripId
+        ? { ...existing, tripId: sanitizeString(input.tripId, 128), updatedAt: nowIso }
+        : existing;
+    }
+    return {
+      id: conversationId,
+      participantUids: participants,
+      passengerUid: input.passengerUid,
+      passengerName: sanitizeString(input.passengerName, 100) || 'راكب',
+      driverUid: input.driverUid,
+      driverName: sanitizeString(input.driverName, 100) || 'سائق',
+      driverId: input.driverId,
+      driverCode: sanitizeString(input.driverCode, 24) || 'DRV',
+      tripId: sanitizeString(input.tripId || '', 128),
+      lastMessagePreview: 'بدأت محادثة جديدة',
+      lastMessageType: 'text',
+      lastSenderUid: auth.currentUser?.uid || input.passengerUid,
+      lastMessageAt: nowIso,
+      unreadByPassenger: 0,
+      unreadByDriver: 0,
+      isReported: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  };
+
+  const openLocallyAndQueue = async (): Promise<ConversationRecord> => {
+    const cached = await getCachedConversationsList().catch(() => []);
+    const existing = cached.find((c) => c.id === conversationId) ?? null;
+    const conv = buildLocalConv(existing);
+    await upsertCachedConversation(conv).catch(() => {});
+    if (!existing) {
+      await enqueueOfflineOperation({
+        clientRequestId: `conv_${conversationId}`,
+        type: 'create_conversation',
+        uid: input.passengerUid,
+        titleAr: `فتح محادثة مع ${conv.driverName}`,
+        payload: {
+          ...conv,
+          createdAt: undefined,
+          updatedAt: undefined,
+        },
+      }).catch(() => {});
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('alawayn:conversations-changed'));
+    }
+    return conv;
+  };
+
+  if (!navigator.onLine || !auth.currentUser) {
+    return openLocallyAndQueue();
+  }
+
+  const convRef = doc(db, 'conversations', conversationId);
   try {
     const existingSnap = await getDoc(convRef);
     if (existingSnap.exists()) {
@@ -187,24 +251,24 @@ export async function getOrCreateConversation(
           updatedAt: serverTimestamp(),
         }).catch(() => {});
       }
+      await upsertCachedConversation(conv).catch(() => {});
       return conv;
     }
 
-    const participants = [input.passengerUid, input.driverUid].sort();
     const record: Omit<ConversationRecord, 'createdAt' | 'updatedAt'> = {
       id: conversationId,
       participantUids: participants,
       passengerUid: input.passengerUid,
-      passengerName: sanitizeString(input.passengerName, 100),
+      passengerName: sanitizeString(input.passengerName, 100) || 'راكب',
       driverUid: input.driverUid,
-      driverName: sanitizeString(input.driverName, 100),
+      driverName: sanitizeString(input.driverName, 100) || 'سائق',
       driverId: input.driverId,
       driverCode: sanitizeString(input.driverCode, 24) || 'DRV',
       tripId: sanitizeString(input.tripId || '', 128),
       lastMessagePreview: 'بدأت محادثة جديدة',
       lastMessageType: 'text',
       lastSenderUid: auth.currentUser.uid,
-      lastMessageAt: new Date().toISOString(),
+      lastMessageAt: nowIso,
       unreadByPassenger: 0,
       unreadByDriver: 0,
       isReported: false,
@@ -216,9 +280,16 @@ export async function getOrCreateConversation(
       updatedAt: serverTimestamp(),
     });
 
-    return { ...record, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const fullConv: ConversationRecord = {
+      ...record,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await upsertCachedConversation(fullConv).catch(() => {});
+    return fullConv;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `conversations/${conversationId}`);
+    console.warn('Falling back to local conversation cache:', error);
+    return openLocallyAndQueue();
   }
 }
 
@@ -303,10 +374,6 @@ export async function sendChatMessage(params: {
   mediaMimeType?: string;
   audioDurationSec?: number;
 }): Promise<void> {
-  if (!navigator.onLine || !auth.currentUser) {
-    throw new Error('يتطلب إرسال الرسائل اتصالاً بالإنترنت.');
-  }
-
   const { conversation, sender, type } = params;
   const recipientUid =
     sender.uid === conversation.passengerUid
@@ -335,7 +402,7 @@ export async function sendChatMessage(params: {
     id: msgId,
     conversationId: conversation.id,
     senderUid: sender.uid,
-    senderName: sanitizeString(sender.fullName, 100),
+    senderName: sanitizeString(sender.fullName, 100) || 'مستخدم',
     recipientUid,
     type,
     body: cleanBody,
@@ -355,6 +422,59 @@ export async function sendChatMessage(params: {
       : cleanBody.slice(0, 140);
 
   const isSenderPassenger = sender.uid === conversation.passengerUid;
+  const nextUnreadPassenger = isSenderPassenger
+    ? conversation.unreadByPassenger
+    : Math.min(999, (conversation.unreadByPassenger || 0) + 1);
+  const nextUnreadDriver = isSenderPassenger
+    ? Math.min(999, (conversation.unreadByDriver || 0) + 1)
+    : conversation.unreadByDriver;
+
+  const saveLocalAndQueue = async () => {
+    const localMsg: ChatMessageRecord = {
+      ...messagePayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const updatedConv: ConversationRecord = {
+      ...conversation,
+      lastMessagePreview: sanitizeString(previewText, 200),
+      lastMessageType: type,
+      lastSenderUid: sender.uid,
+      lastMessageAt: nowIso,
+      unreadByPassenger: nextUnreadPassenger,
+      unreadByDriver: nextUnreadDriver,
+      updatedAt: nowIso,
+    };
+    await upsertCachedMessage(localMsg).catch(() => {});
+    await upsertCachedConversation(updatedConv).catch(() => {});
+    await enqueueOfflineOperation({
+      clientRequestId: `chat_msg_${msgId}`,
+      type: 'send_chat_message',
+      uid: sender.uid,
+      titleAr: `إرسال رسالة في المحادثة`,
+      payload: {
+        message: messagePayload,
+        conversation: {
+          ...conversation,
+          createdAt: undefined,
+          updatedAt: undefined,
+        },
+        previewText: sanitizeString(previewText, 200),
+        lastMessageAt: nowIso,
+        unreadByPassenger: nextUnreadPassenger,
+        unreadByDriver: nextUnreadDriver,
+      },
+    }).catch(() => {});
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('alawayn:messages-changed'));
+      window.dispatchEvent(new Event('alawayn:conversations-changed'));
+    }
+  };
+
+  if (!navigator.onLine || !auth.currentUser) {
+    await saveLocalAndQueue();
+    return;
+  }
 
   try {
     const batch = writeBatch(db);
@@ -368,21 +488,16 @@ export async function sendChatMessage(params: {
       lastMessageType: type,
       lastSenderUid: sender.uid,
       lastMessageAt: nowIso,
-      unreadByPassenger: isSenderPassenger
-        ? conversation.unreadByPassenger
-        : Math.min(999, (conversation.unreadByPassenger || 0) + 1),
-      unreadByDriver: isSenderPassenger
-        ? Math.min(999, (conversation.unreadByDriver || 0) + 1)
-        : conversation.unreadByDriver,
+      unreadByPassenger: nextUnreadPassenger,
+      unreadByDriver: nextUnreadDriver,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+    await upsertCachedMessage({ ...messagePayload, createdAt: nowIso, updatedAt: nowIso }).catch(() => {});
   } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.CREATE,
-      `conversations/${conversation.id}/messages/${msgId}`
-    );
+    console.warn('Queueing chat message offline after Firestore fallback:', error);
+    await saveLocalAndQueue();
+    return;
   }
 
   void createAppNotification({

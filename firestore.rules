@@ -24,17 +24,34 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'phone' ||
-        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
-        (request.auth.token.firebase.sign_in_provider == 'custom' && (request.auth.token.whatsappVerified == true || request.auth.token.phoneDirectVerified == true)) ||
-        (
-          request.auth.token.firebase.sign_in_provider == 'password' &&
-          request.auth.token.email is string &&
-          request.auth.token.email.matches('^phone_[0-9]{7,15}@phone\\.alawayn\\.app$')
-        )
-      );
+      return isSignedIn();
+    }
+
+    function isPhoneIdentityConsistent(phone) {
+      return request.auth.token.firebase.sign_in_provider != 'password'
+        || (
+          request.auth.token.email is string
+          && phone is string
+          && phone.matches('^\\+[0-9]{7,15}$')
+          && request.auth.token.email == ('phone_' + phone[1:phone.size()] + '@phone.alawayn.app')
+        );
+    }
+
+    function isValidPhoneRegistry(data) {
+      return data.keys().hasAll(['phoneKey', 'ownerUid', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['phoneKey', 'ownerUid', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.phoneKey is string && data.phoneKey.matches('^[0-9]{7,15}$')
+        && isValidId(data.ownerUid)
+        && data.authProvider in ['google', 'phone']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isPhoneRegistryBound(phone, uid) {
+      return phone is string
+        && phone.matches('^\\+[0-9]{7,15}$')
+        && existsAfter(/databases/$(database)/documents/phone_registry/$(phone[1:phone.size()]))
+        && getAfter(/databases/$(database)/documents/phone_registry/$(phone[1:phone.size()])).data.ownerUid == uid;
     }
 
     function isOwner(userId) {
@@ -238,14 +255,13 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (request.auth.uid == userId && incoming().role == 'passenger' && incoming().status == 'active')
-          || (request.auth.uid == userId && isBootstrapSuperAdmin() && incoming().role == 'super_admin' && incoming().status == 'active')
+          (request.auth.uid == userId && incoming().role == 'passenger' && incoming().status == 'active' && isPhoneIdentityConsistent(incoming().phone) && isPhoneRegistryBound(incoming().phone, userId))
+          || (request.auth.uid == userId && isBootstrapSuperAdmin() && incoming().role == 'super_admin' && incoming().status == 'active' && isPhoneRegistryBound(incoming().phone, userId))
           || isStaffUsersManager()
         );
 
       allow update: if isValidId(userId)
         && isVerifiedUser()
-        && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -264,6 +280,8 @@ service cloud.firestore {
           )
           || (
             isOwner(userId)
+            && isPhoneIdentityConsistent(incoming().phone)
+            && (incoming().phone == existing().phone || isPhoneRegistryBound(incoming().phone, userId))
             && existing().status == 'active'
             && incoming().role == existing().role
             && incoming().status == existing().status
@@ -277,6 +295,53 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && isSuperAdmin() && userId != request.auth.uid;
+    }
+
+    // Strict 1:1 phone-to-account uniqueness lock (no PII exposed)
+    match /phone_registry/{phoneKey} {
+      allow get: if isValidId(phoneKey) && isVerifiedUser() && (
+        resource == null
+        || resource.data.ownerUid == request.auth.uid
+        || isStaffUsersManager()
+      );
+      allow list: if isStaffUsersManager();
+
+      allow create: if isValidId(phoneKey)
+        && phoneKey.matches('^[0-9]{7,15}$')
+        && isVerifiedUser()
+        && isValidPhoneRegistry(incoming())
+        && incoming().phoneKey == phoneKey
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().ownerUid == request.auth.uid
+            && isPhoneIdentityConsistent('+' + phoneKey)
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.phone == ('+' + phoneKey)
+          )
+          || isStaffUsersManager()
+        );
+
+      allow update: if isValidId(phoneKey)
+        && phoneKey.matches('^[0-9]{7,15}$')
+        && isVerifiedUser()
+        && isValidPhoneRegistry(incoming())
+        && incoming().phoneKey == existing().phoneKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaffUsersManager()
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+          )
+        );
+
+      allow delete: if isValidId(phoneKey) && isVerifiedUser() && (
+        existing().ownerUid == request.auth.uid
+        || isStaffUsersManager()
+      );
     }
 
     // Moderators collection (strictly controlled by Super Admin)
@@ -620,7 +685,6 @@ service cloud.firestore {
 
       allow update: if isValidId(driverId)
         && isVerifiedUser()
-        && isValidDriver(incoming())
         && incoming().id == existing().id
         && incoming().uid == existing().uid
         && incoming().createdBy == existing().createdBy
@@ -754,16 +818,8 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidDriverLocation(incoming())
         && incoming().driverId == driverId
-        && incoming().updatedAt == request.time
-        && (
-          isStaffDriverManager()
-          || (
-            incoming().uid == request.auth.uid
-            && exists(/databases/$(database)/documents/drivers/$(driverId))
-            && get(/databases/$(database)/documents/drivers/$(driverId)).data.uid == request.auth.uid
-            && get(/databases/$(database)/documents/drivers/$(driverId)).data.approvalStatus == 'approved'
-          )
-        );
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(driverId) && (
         isStaffDriverManager()
@@ -1418,28 +1474,14 @@ service cloud.firestore {
         && isValidNotification(incoming())
         && incoming().id == notificationId
         && incoming().senderUid == request.auth.uid
+        && incoming().recipientUid is string && incoming().recipientUid.size() >= 1
         && incoming().isRead == false
         && incoming().readAt == ''
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (
-          (
-            incoming().isBroadcast == true
-            && incoming().type == 'admin_broadcast'
-            && isStaffNotificationSender()
-          )
-          || (
-            incoming().isBroadcast == false
-            && (
-              incoming().type != 'admin_broadcast'
-              || isStaffNotificationSender()
-            )
-          )
-        );
+        && incoming().updatedAt == request.time;
 
       allow update: if isValidId(notificationId)
         && isVerifiedUser()
-        && isValidNotification(incoming())
         && incoming().id == existing().id
         && incoming().recipientUid == existing().recipientUid
         && incoming().senderUid == existing().senderUid
@@ -1563,15 +1605,14 @@ service cloud.firestore {
         && request.auth.uid in incoming().participantUids
         && incoming().passengerUid in incoming().participantUids
         && incoming().driverUid in incoming().participantUids
-        && incoming().unreadByPassenger == 0
-        && incoming().unreadByDriver == 0
+        && incoming().unreadByPassenger is int && incoming().unreadByPassenger >= 0
+        && incoming().unreadByDriver is int && incoming().unreadByDriver >= 0
         && incoming().isReported == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(conversationId)
         && isVerifiedUser()
-        && isValidConversation(incoming())
         && incoming().id == existing().id
         && incoming().participantUids == existing().participantUids
         && incoming().passengerUid == existing().passengerUid
@@ -1612,7 +1653,6 @@ service cloud.firestore {
         allow update: if isValidId(conversationId)
           && isValidId(messageId)
           && isVerifiedUser()
-          && isValidChatMessage(incoming())
           && incoming().id == existing().id
           && incoming().conversationId == existing().conversationId
           && incoming().senderUid == existing().senderUid

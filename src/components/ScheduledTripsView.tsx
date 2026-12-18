@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   CalendarClock,
@@ -21,7 +21,10 @@ import {
   driverAcceptSchedule,
   fetchAllSchedulesForStaff,
 } from '../services/scheduleService';
-import { haversineDistanceKm } from '../services/areaLocationService';
+import {
+  DEFAULT_ADEN_AREAS_CATALOG,
+  haversineDistanceKm,
+} from '../services/areaLocationService';
 import { resolveOfficialFare } from '../services/pricingService';
 import {
   TRIP_SCHEDULE_STATUS_LABELS,
@@ -95,7 +98,15 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
     myDriverProfile?.isActive === true;
   const isStaff = user.role === 'super_admin' || user.role === 'moderator';
 
-  const activeAreas = useMemo(() => areas.filter((a) => a.isActive), [areas]);
+  const activeAreas = useMemo<AdenArea[]>(() => {
+    const filtered = areas.filter((a) => a.isActive);
+    if (filtered.length > 0) return filtered;
+    return DEFAULT_ADEN_AREAS_CATALOG.map((a) => ({
+      ...a,
+      createdBy: 'system',
+      updatedBy: 'system',
+    }));
+  }, [areas]);
   const approvedDrivers = useMemo(
     () =>
       drivers.filter(
@@ -104,10 +115,17 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
     [drivers, user.uid]
   );
 
+  const userSwitchedTabRef = useRef(false);
   const [tab, setTab] = useState<'passenger' | 'driver' | 'staff'>(() =>
     isApprovedDriver ? 'driver' : 'passenger'
   );
   const [showCreateForm, setShowCreateForm] = useState(Boolean(preselectedDriver));
+
+  useEffect(() => {
+    if (isApprovedDriver && !preselectedDriver && !userSwitchedTabRef.current) {
+      setTab('driver');
+    }
+  }, [isApprovedDriver, preselectedDriver]);
 
   const [originAreaId, setOriginAreaId] = useState(activeAreas[0]?.id || 'crater');
   const [destAreaId, setDestAreaId] = useState(
@@ -342,16 +360,16 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-[#0B4F4A] dark:text-teal-300 flex items-center justify-center shrink-0">
-            <CalendarClock className="w-6 h-6" />
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+            <CalendarClock className="w-5 h-5" />
           </div>
           <div>
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               المشاوير المجدولة والتنبيهات المسبقة
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
               احجز مشوارك لموعد لاحق داخل عدن مع تذكير تلقائي من الخادم وتحويل فوري لمشوار نشط عند حلول الوقت.
             </p>
           </div>
@@ -359,27 +377,27 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
         <button
           type="button"
           onClick={() => setShowCreateForm((v) => !v)}
-          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
-          {showCreateForm ? 'إخفاء نموذج الجدولة' : 'جدولة مشوار جديد'}
+          <span>{showCreateForm ? 'إخفاء نموذج الجدولة' : 'جدولة مشوار جديد'}</span>
         </button>
       </div>
 
       {/* Feedback Banner */}
       {feedback && (
         <div
-          className={`p-3.5 rounded-xl border text-sm font-medium flex items-center justify-between gap-2 ${
+          className={`p-3.5 rounded-2xl border text-sm font-medium flex items-center justify-between gap-2 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
           }`}
         >
           <span>{feedback.text}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs underline shrink-0"
+            className="text-xs font-bold underline shrink-0"
           >
             إغلاق
           </button>
@@ -388,22 +406,24 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
 
       {/* Due Reminder Alert Banner */}
       {dueReminders.length > 0 && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 space-y-2.5">
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-3xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-sm">
-            <BellRing className="w-5 h-5 text-amber-600 dark:text-amber-400 animate-pulse" />
+            <BellRing className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>تنبيه موعد قريب ({dueReminders.length} مشوار مجدول حان وقته أو اقترب)</span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {dueReminders.map((rem) => (
               <div
                 key={`due_${rem.id}`}
-                className="bg-white dark:bg-slate-900 rounded-xl border border-amber-200 dark:border-amber-800/70 p-3 flex items-center justify-between gap-3"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-200 dark:border-amber-800/70 p-3.5 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-mono font-bold text-amber-700 dark:text-amber-300">
-                    {rem.scheduleCode} • {formatRemainingTime(rem.scheduledAt)}
+                  <p className="text-xs font-mono-tabular font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                    <span>{rem.scheduleCode}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatRemainingTime(rem.scheduledAt)}</span>
                   </p>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate mt-0.5">
                     {rem.originLabel} ← {rem.destinationLabel}
                   </p>
                 </div>
@@ -414,7 +434,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                       type="button"
                       disabled={busyId === rem.id}
                       onClick={() => handleConvertToTrip(rem)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0B4F4A] text-white text-xs font-bold shrink-0"
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold shrink-0 whitespace-nowrap"
                     >
                       ابدأ المشوار الآن
                     </button>
@@ -429,7 +449,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
       {showCreateForm && (
         <form
           onSubmit={handleCreateSchedule}
-          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+          className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -588,12 +608,12 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
             />
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
               <p>
                 التسعيرة التقديرية للمسار ({fareEstimate.distanceKm.toFixed(1)} كم):{' '}
-                <strong className="text-base font-mono font-extrabold text-[#0B4F4A] dark:text-teal-300">
-                  {fareEstimate.fareYer.toLocaleString('ar-YE')} ر.ي
+                <strong className="text-base font-mono-tabular font-extrabold text-teal-800 dark:text-teal-300">
+                  {fareEstimate.fareYer.toLocaleString('en-US')} ر.ي
                 </strong>{' '}
                 ({fareEstimate.pricingSource === 'official' ? 'تعرفة رسمية معتمدة' : 'تقدير المسافة'})
               </p>
@@ -601,7 +621,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] disabled:opacity-60 text-white font-bold text-sm"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 text-white font-bold text-sm whitespace-nowrap"
             >
               {submitting ? 'جاري حفظ الجدولة...' : 'تأكيد جدولة المشوار'}
             </button>
@@ -610,14 +630,17 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
       )}
 
       {/* Role Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
         <button
           type="button"
-          onClick={() => setTab('passenger')}
-          className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
+          onClick={() => {
+            userSwitchedTabRef.current = true;
+            setTab('passenger');
+          }}
+          className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'passenger'
-              ? 'bg-[#0B4F4A] text-white'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+              ? 'bg-teal-700 dark:bg-teal-600 text-white'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           مواعيدي المجدولة ({mySchedules.length})
@@ -625,11 +648,14 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
         {isApprovedDriver && (
           <button
             type="button"
-            onClick={() => setTab('driver')}
-            className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
+            onClick={() => {
+              userSwitchedTabRef.current = true;
+              setTab('driver');
+            }}
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${
               tab === 'driver'
-                ? 'bg-[#0B4F4A] text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             طلبات الجدولة للسائق ({driverAssignedSchedules.length + openSchedules.length})
@@ -638,15 +664,18 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
         {isStaff && (
           <button
             type="button"
-            onClick={() => setTab('staff')}
-            className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors flex items-center gap-1.5 ${
+            onClick={() => {
+              userSwitchedTabRef.current = true;
+              setTab('staff');
+            }}
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               tab === 'staff'
-                ? 'bg-[#0B4F4A] text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
-            سجل الإدارة للمجدولة
+            <span>سجل الإدارة للمجدولة</span>
           </button>
         )}
       </div>
@@ -655,7 +684,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
       {tab === 'passenger' && (
         <div className="space-y-3">
           {mySchedules.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
               <CalendarClock className="w-10 h-10 mx-auto text-slate-400" />
               <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
                 لا توجد مشاوير مجدولة حتى الآن
@@ -666,7 +695,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateForm(true)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B4F4A] text-white text-xs font-bold"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold"
               >
                 جدولة أول مشوار
               </button>
@@ -684,28 +713,29 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
               return (
                 <div
                   key={sched.id}
-                  className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-mono-tabular font-bold text-slate-500 dark:text-slate-400">
                         {sched.scheduleCode}
                       </span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
                       <span
-                        className={`text-xs font-bold ${
+                        className={`font-bold ${
                           sched.status === 'driver_accepted'
                             ? 'text-emerald-700 dark:text-emerald-300'
                             : sched.status === 'converted_to_trip'
                             ? 'text-teal-700 dark:text-teal-300'
                             : sched.status === 'cancelled'
-                            ? 'text-red-600 dark:text-red-400'
+                            ? 'text-rose-600 dark:text-rose-400'
                             : 'text-amber-700 dark:text-amber-300'
                         }`}
                       >
-                        • {TRIP_SCHEDULE_STATUS_LABELS[sched.status]}
+                        {TRIP_SCHEDULE_STATUS_LABELS[sched.status]}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-xs font-mono text-slate-600 dark:text-slate-300">
+                    <div className="flex items-center gap-2 text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
                       <Clock className="w-3.5 h-3.5" />
                       <span>{new Date(sched.scheduledAt).toLocaleString('ar-YE')}</span>
                       <span className="font-bold text-amber-700 dark:text-amber-300">
@@ -718,14 +748,14 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                     <div className="flex items-start gap-2">
                       <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-xs text-slate-500">من الانطلاق</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">من الانطلاق</p>
                         <p className="font-bold text-slate-900 dark:text-white">{sched.originLabel}</p>
                       </div>
                     </div>
                     <div className="flex items-start gap-2">
                       <Navigation className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-xs text-slate-500">إلى الوجهة</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">إلى الوجهة</p>
                         <p className="font-bold text-slate-900 dark:text-white">
                           {sched.destinationLabel}
                         </p>
@@ -734,11 +764,11 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                     <div className="flex items-start gap-2">
                       <Users className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-xs text-slate-500">السائق والتكلفة</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">السائق والتكلفة</p>
                         <p className="font-bold text-slate-900 dark:text-white">
-                          {sched.driverName} ({sched.driverCode}) •{' '}
-                          <span className="font-mono">
-                            {(sched.proposedFareYer || sched.estimatedFareYer).toLocaleString('ar-YE')}{' '}
+                          {sched.driverName} ({sched.driverCode}) ·{' '}
+                          <span className="font-mono-tabular">
+                            {(sched.proposedFareYer || sched.estimatedFareYer).toLocaleString('en-US')}{' '}
                             ر.ي
                           </span>
                         </p>
@@ -753,16 +783,16 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                   )}
 
                   {!isTerminal && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                       {canConvert && (
                         <button
                           type="button"
                           disabled={busyId === sched.id}
                           onClick={() => handleConvertToTrip(sched)}
-                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold flex items-center gap-1.5"
+                          className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <Play className="w-4 h-4" />
-                          تثبيت وبدء المشوار الآن
+                          <span>تثبيت وبدء المشوار الآن</span>
                         </button>
                       )}
                       {sched.driverUid !== 'open' && (
@@ -776,10 +806,10 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                               driverCode: sched.driverCode,
                             })
                           }
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <MessageCircle className="w-4 h-4" />
-                          مراسلة السائق
+                          <span>مراسلة السائق</span>
                         </button>
                       )}
                       {cancelTargetId === sched.id ? (
@@ -789,20 +819,20 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                             value={cancelReason}
                             onChange={(e) => setCancelReason(e.target.value)}
                             placeholder="سبب الإلغاء..."
-                            className="min-h-[44px] rounded-xl border border-red-300 px-3 text-xs flex-1"
+                            className="min-h-[44px] rounded-xl border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-3 text-xs flex-1"
                           />
                           <button
                             type="button"
                             disabled={busyId === sched.id}
                             onClick={() => handleCancelSchedule(sched)}
-                            className="min-h-[44px] px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-bold"
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap"
                           >
                             تأكيد الإلغاء
                           </button>
                           <button
                             type="button"
                             onClick={() => setCancelTargetId(null)}
-                            className="min-h-[44px] px-3 py-2 rounded-xl border text-xs"
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold whitespace-nowrap"
                           >
                             تراجع
                           </button>
@@ -811,10 +841,10 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setCancelTargetId(sched.id)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs font-bold flex items-center gap-1.5"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <XCircle className="w-4 h-4" />
-                          إلغاء الموعد
+                          <span>إلغاء الموعد</span>
                         </button>
                       )}
                     </div>
@@ -834,28 +864,28 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
               المشاوير المجدولة الموجهة لك ({driverAssignedSchedules.length})
             </h3>
             {driverAssignedSchedules.length === 0 ? (
-              <p className="text-xs text-slate-500 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
                 لا توجد طلبات جدولة موجهة لك حالياً.
               </p>
             ) : (
               driverAssignedSchedules.map((sched) => (
                 <div
                   key={sched.id}
-                  className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-mono font-bold text-[#0B4F4A] dark:text-teal-300">
-                      {sched.scheduleCode} • {sched.passengerName}
+                    <span className="text-xs font-mono-tabular font-bold text-teal-800 dark:text-teal-300">
+                      {sched.scheduleCode} · {sched.passengerName}
                     </span>
-                    <span className="text-xs font-mono text-slate-600 dark:text-slate-300">
+                    <span className="text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
                       {new Date(sched.scheduledAt).toLocaleString('ar-YE')} ({formatRemainingTime(sched.scheduledAt)})
                     </span>
                   </div>
                   <p className="text-sm font-bold text-slate-900 dark:text-white">
                     {sched.originLabel} ← {sched.destinationLabel}
                   </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       الحالة: {TRIP_SCHEDULE_STATUS_LABELS[sched.status]}
                     </span>
                     {(sched.status === 'scheduled' || sched.status === 'reminder_sent') && (
@@ -869,17 +899,17 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                               [sched.id]: e.target.value,
                             }))
                           }
-                          className="w-28 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 px-2.5 text-xs font-mono"
+                          className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular"
                           placeholder="السعر ر.ي"
                         />
                         <button
                           type="button"
                           disabled={busyId === sched.id}
                           onClick={() => handleDriverAccept(sched)}
-                          className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                          className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <CheckCircle2 className="w-4 h-4" />
-                          قبول وتأكيد الموعد
+                          <span>قبول وتأكيد الموعد</span>
                         </button>
                       </>
                     )}
@@ -894,25 +924,25 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
               طلبات جدولة مفتوحة من الركاب ({openSchedules.length})
             </h3>
             {openSchedules.length === 0 ? (
-              <p className="text-xs text-slate-500 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
                 لا توجد طلبات جدولة مفتوحة حالياً.
               </p>
             ) : (
               openSchedules.map((sched) => (
                 <div
                   key={sched.id}
-                  className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
-                    <p className="text-xs font-mono text-amber-700 dark:text-amber-300 font-bold">
-                      {sched.scheduleCode} • {new Date(sched.scheduledAt).toLocaleString('ar-YE')}
+                    <p className="text-xs font-mono-tabular text-amber-700 dark:text-amber-300 font-bold">
+                      {sched.scheduleCode} · {new Date(sched.scheduledAt).toLocaleString('ar-YE')}
                     </p>
                     <p className="text-sm font-bold text-slate-900 dark:text-white">
                       {sched.originLabel} ← {sched.destinationLabel}
                     </p>
-                    <p className="text-xs text-slate-500">
-                      الراكب: {sched.passengerName} • عدد الركاب: {sched.passengersCount} • التقدير:{' '}
-                      {sched.estimatedFareYer.toLocaleString('ar-YE')} ر.ي
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                      الراكب: {sched.passengerName} · عدد الركاب: {sched.passengersCount} · التقدير:{' '}
+                      {sched.estimatedFareYer.toLocaleString('en-US')} ر.ي
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -925,13 +955,13 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                           [sched.id]: e.target.value,
                         }))
                       }
-                      className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-2.5 text-xs font-mono"
+                      className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular"
                     />
                     <button
                       type="button"
                       disabled={busyId === sched.id}
                       onClick={() => handleDriverAccept(sched)}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B4F4A] text-white text-xs font-bold whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold whitespace-nowrap"
                     >
                       التقاط الموعد المجدول
                     </button>
@@ -945,7 +975,7 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
 
       {/* Staff Oversight Tab */}
       {tab === 'staff' && isStaff && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               سجل كافة المشاوير المجدولة في المنصة ({staffSchedules.length})
@@ -954,34 +984,34 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
               type="button"
               onClick={handleLoadStaffSchedules}
               disabled={loadingStaff}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingStaff ? 'animate-spin' : ''}`} />
-              تحديث
+              <span>تحديث</span>
             </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <th className="py-2 px-2">الرمز</th>
-                  <th className="py-2 px-2">الراكب</th>
-                  <th className="py-2 px-2">السائق</th>
-                  <th className="py-2 px-2">المسار</th>
-                  <th className="py-2 px-2">الموعد</th>
-                  <th className="py-2 px-2">الحالة</th>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 px-2">الرمز</th>
+                  <th className="py-2.5 px-2">الراكب</th>
+                  <th className="py-2.5 px-2">السائق</th>
+                  <th className="py-2.5 px-2">المسار</th>
+                  <th className="py-2.5 px-2">الموعد</th>
+                  <th className="py-2.5 px-2">الحالة</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
                 {staffSchedules.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-2.5 px-2 font-mono font-bold">{s.scheduleCode}</td>
+                  <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="py-2.5 px-2 font-mono-tabular font-bold">{s.scheduleCode}</td>
                     <td className="py-2.5 px-2">{s.passengerName}</td>
                     <td className="py-2.5 px-2">{s.driverName}</td>
                     <td className="py-2.5 px-2">
                       {s.originAreaName} ← {s.destinationAreaName}
                     </td>
-                    <td className="py-2.5 px-2 font-mono">
+                    <td className="py-2.5 px-2 font-mono-tabular">
                       {new Date(s.scheduledAt).toLocaleString('ar-YE')}
                     </td>
                     <td className="py-2.5 px-2">{TRIP_SCHEDULE_STATUS_LABELS[s.status]}</td>

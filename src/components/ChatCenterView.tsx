@@ -1,16 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
   Check,
   CheckCheck,
   Flag,
   Image as ImageIcon,
+  Loader2,
   MessageCircle,
   Mic,
+  Plus,
+  Search,
   Send,
   ShieldAlert,
   Square,
+  UserPlus,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   blobToBoundedAudioDataUrl,
@@ -28,7 +34,9 @@ import {
   type ChatReportRecord,
   type ChatReportStatus,
   type ConversationRecord,
+  type DriverRecord,
   type UserProfile,
+  VEHICLE_TYPE_LABELS,
 } from '../types';
 
 interface ChatCenterViewProps {
@@ -37,6 +45,62 @@ interface ChatCenterViewProps {
   activeConversationId: string | null;
   onSelectConversation: (conversationId: string | null) => void;
   canReviewReports: boolean;
+  drivers?: DriverRecord[];
+  onStartConversationWithDriver?: (driver: DriverRecord) => Promise<void>;
+}
+
+const QUICK_STARTER_PHRASES = [
+  'السلام عليكم، أنا في نقطة التجمع حالياً',
+  'كم تبعد عن الموقع تقريباً؟',
+  'وصلت إلى نقطة الالتقاء المحددة',
+];
+
+function formatChatTime(val: unknown): string {
+  if (!val) return '';
+  const d = new Date(String(val));
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('ar-YE', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatDayHeading(val: unknown): string {
+  if (!val) return 'اليوم';
+  const d = new Date(String(val));
+  if (Number.isNaN(d.getTime())) return 'اليوم';
+  const now = new Date();
+  const todayKey = now.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === todayKey) return 'اليوم';
+  if (d.toDateString() === yesterday.toDateString()) return 'أمس';
+  return d.toLocaleDateString('ar-YE', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+function getDateGroupKey(val: unknown): string {
+  if (!val) return 'today';
+  const d = new Date(String(val));
+  if (Number.isNaN(d.getTime())) return 'today';
+  return d.toDateString();
+}
+
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${rem.toString().padStart(2, '0')}`;
+}
+
+function getInitials(name: string): string {
+  const clean = (name || '').trim();
+  if (!clean) return 'ع';
+  const parts = clean.split(/\s+/);
+  return parts[0].charAt(0).toUpperCase();
 }
 
 export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
@@ -45,8 +109,11 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   activeConversationId,
   onSelectConversation,
   canReviewReports,
+  drivers = [],
+  onStartConversationWithDriver,
 }) => {
   const [subTab, setSubTab] = useState<'chats' | 'reports'>('chats');
+  const [searchTerm, setSearchTerm] = useState('');
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [textBody, setTextBody] = useState('');
   const [sending, setSending] = useState(false);
@@ -57,8 +124,18 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   const recordChunksRef = useRef<BlobPart[]>([]);
   const recordTimerRef = useRef<number | null>(null);
   const recordSecondsRef = useRef(0);
+  const cancelRecordingRef = useRef(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+
+  const [showNewChatModal, setShowNewChatModal] = useState(false);
+  const [driverSearch, setDriverSearch] = useState('');
+  const [startingDriverId, setStartingDriverId] = useState<string | null>(null);
 
   const [reportTargetMsg, setReportTargetMsg] = useState<ChatMessageRecord | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
@@ -73,10 +150,7 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   );
 
   const activeConv = useMemo(
-    () =>
-      conversations.find((c) => c.id === activeConversationId) ||
-      conversations[0] ||
-      null,
+    () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [activeConversationId, conversations]
   );
 
@@ -100,7 +174,14 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, activeConv?.id]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [textBody]);
 
   useEffect(() => {
     if (subTab === 'reports' && canReviewReports) {
@@ -116,32 +197,97 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        cancelRecordingRef.current = true;
         mediaRecorderRef.current.stop();
       }
     };
   }, []);
 
-  const handleSendText = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConv || !textBody.trim()) return;
+  const handleScrollContainer = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 140);
+  }, []);
+
+  const counterpartName = useCallback(
+    (conv: ConversationRecord) =>
+      conv.passengerUid === user.uid ? conv.driverName : conv.passengerName,
+    [user.uid]
+  );
+
+  const counterpartMeta = useCallback(
+    (conv: ConversationRecord) =>
+      conv.passengerUid === user.uid ? `سائق · ${conv.driverCode}` : 'راكب',
+    [user.uid]
+  );
+
+  const unreadForMe = useCallback(
+    (conv: ConversationRecord) =>
+      conv.passengerUid === user.uid ? conv.unreadByPassenger : conv.unreadByDriver,
+    [user.uid]
+  );
+
+  const filteredConversations = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((conv) => {
+      const name = counterpartName(conv).toLowerCase();
+      const code = (conv.driverCode || '').toLowerCase();
+      const preview = (conv.lastMessagePreview || '').toLowerCase();
+      return name.includes(q) || code.includes(q) || preview.includes(q);
+    });
+  }, [conversations, counterpartName, searchTerm]);
+
+  const availableDriversToStart = useMemo(() => {
+    const q = driverSearch.trim().toLowerCase();
+    return drivers
+      .filter((d) => d.uid !== user.uid && d.approvalStatus === 'approved' && d.isActive)
+      .filter((d) => {
+        if (!q) return true;
+        return (
+          d.fullName.toLowerCase().includes(q) ||
+          d.driverCode.toLowerCase().includes(q) ||
+          d.areaName.toLowerCase().includes(q)
+        );
+      });
+  }, [drivers, driverSearch, user.uid]);
+
+  const sendTextMessageDirect = async (rawText: string) => {
+    if (!activeConv || !rawText.trim() || sending) return;
     setSending(true);
     setFeedback(null);
+    const trimmed = rawText.trim();
     try {
-      const msg = textBody;
       setTextBody('');
       await sendChatMessage({
         conversation: activeConv,
         sender: user,
         type: 'text',
-        body: msg,
+        body: trimmed,
       });
     } catch (err) {
+      setTextBody(trimmed);
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : 'تعذر إرسال الرسالة.',
       });
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSendText = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendTextMessageDirect(textBody);
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!sending && !isRecording && textBody.trim()) {
+        void sendTextMessageDirect(textBody);
+      }
     }
   };
 
@@ -172,7 +318,8 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     }
   };
 
-  const stopVoiceRecording = () => {
+  const stopVoiceRecording = (cancel = false) => {
+    cancelRecordingRef.current = cancel;
     if (recordTimerRef.current) {
       window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
@@ -186,6 +333,7 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   const startVoiceRecording = async () => {
     if (!activeConv) return;
     setFeedback(null);
+    cancelRecordingRef.current = false;
     if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
       setFeedback({
         type: 'error',
@@ -203,7 +351,9 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
         : '';
       const recorder = new MediaRecorder(
         stream,
-        preferredMime ? { mimeType: preferredMime, audioBitsPerSecond: 16000 } : { audioBitsPerSecond: 16000 }
+        preferredMime
+          ? { mimeType: preferredMime, audioBitsPerSecond: 16000 }
+          : { audioBitsPerSecond: 16000 }
       );
       recordChunksRef.current = [];
       recordSecondsRef.current = 0;
@@ -215,6 +365,11 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (cancelRecordingRef.current) {
+          cancelRecordingRef.current = false;
+          recordChunksRef.current = [];
+          return;
+        }
         const duration = Math.max(1, recordSecondsRef.current);
         const blob = new Blob(recordChunksRef.current, {
           type: recorder.mimeType || 'audio/webm',
@@ -249,7 +404,7 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
         recordSecondsRef.current += 1;
         setRecordSeconds(recordSecondsRef.current);
         if (recordSecondsRef.current >= 25) {
-          stopVoiceRecording();
+          stopVoiceRecording(false);
         }
       }, 1000);
     } catch {
@@ -257,6 +412,24 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
         type: 'error',
         text: 'يرجى السماح بالوصول إلى الميكروفون لتسجيل رسالة صوتية.',
       });
+    }
+  };
+
+  const handleStartWithDriver = async (driver: DriverRecord) => {
+    if (!onStartConversationWithDriver) return;
+    setStartingDriverId(driver.id);
+    setFeedback(null);
+    try {
+      await onStartConversationWithDriver(driver);
+      setShowNewChatModal(false);
+      setDriverSearch('');
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر فتح المحادثة مع السائق.',
+      });
+    } finally {
+      setStartingDriverId(null);
     }
   };
 
@@ -295,7 +468,9 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     try {
       await reviewChatReport(user, rep, status, reviewNotes[rep.id] || 'تمت المراجعة');
       setReports((prev) =>
-        prev.map((r) => (r.id === rep.id ? { ...r, status, reviewNote: reviewNotes[rep.id] || 'تمت المراجعة' } : r))
+        prev.map((r) =>
+          r.id === rep.id ? { ...r, status, reviewNote: reviewNotes[rep.id] || 'تمت المراجعة' } : r
+        )
       );
       setFeedback({ type: 'success', text: 'تم تحديث حالة البلاغ في سجل المراجعة.' });
     } catch (err) {
@@ -306,273 +481,442 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     }
   };
 
-  const counterpartName = (conv: ConversationRecord) =>
-    conv.passengerUid === user.uid ? `${conv.driverName} (${conv.driverCode})` : conv.passengerName;
-
-  const unreadForMe = (conv: ConversationRecord) =>
-    conv.passengerUid === user.uid ? conv.unreadByPassenger : conv.unreadByDriver;
+  const totalUnread = useMemo(
+    () => conversations.reduce((acc, c) => acc + unreadForMe(c), 0),
+    [conversations, unreadForMe]
+  );
 
   return (
-    <div className="space-y-4">
-      {/* Header & Tabs */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-[#0B4F4A] dark:text-teal-300 flex items-center justify-center">
+    <div
+      className={`flex flex-col gap-3 ${
+        subTab === 'chats'
+          ? 'h-[calc(100dvh-10.75rem)] sm:h-[calc(100dvh-12rem)] lg:h-[calc(100dvh-8.25rem)] min-h-[440px] max-h-[860px]'
+          : ''
+      }`}
+    >
+      {/* Compact Workspace Toolbar */}
+      <div className="shrink-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-[#0B4F4A] dark:text-teal-300 flex items-center justify-center shrink-0">
             <MessageCircle className="w-5 h-5" />
           </div>
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">
               المحادثات الداخلية المباشرة
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              تواصل مباشر ومشفر الخصوصية بين الراكب والسائق (نص، صور، ورسائل صوتية) دون كشف للأطراف الخارجية.
-            </p>
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+              <span className="font-mono-tabular">{conversations.length} محادثة</span>
+              {totalUnread > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-teal-700 dark:text-teal-300 font-semibold font-mono-tabular">
+                    {totalUnread} غير مقروءة
+                  </span>
+                </>
+              )}
+              <span className="hidden sm:inline" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden sm:inline truncate">تواصل مباشر بين الراكب والسائق</span>
+            </div>
           </div>
         </div>
 
-        {canReviewReports && (
-          <div className="flex gap-2">
+        <div className="flex items-center gap-2 shrink-0">
+          {onStartConversationWithDriver && availableDriversToStart.length > 0 && (
             <button
               type="button"
-              onClick={() => setSubTab('chats')}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold ${
-                subTab === 'chats'
-                  ? 'bg-[#0B4F4A] text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-              }`}
+              onClick={() => setShowNewChatModal(true)}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
-              محادثاتي ({conversations.length})
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>محادثة جديدة</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('reports')}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                subTab === 'reports'
-                  ? 'bg-rose-700 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <ShieldAlert className="w-4 h-4" />
-              بلاغات المحادثات
-            </button>
-          </div>
-        )}
+          )}
+
+          {canReviewReports && (
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setSubTab('chats')}
+                className={`min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  subTab === 'chats'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                المحادثات
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('reports')}
+                className={`min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  subTab === 'reports'
+                    ? 'bg-rose-700 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>البلاغات</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {feedback && (
         <div
-          className={`p-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-2 ${
+          className={`shrink-0 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-2 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
               : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
           }`}
         >
           <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="underline text-xs">
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-xs font-bold underline shrink-0"
+          >
             إغلاق
           </button>
         </div>
       )}
 
       {subTab === 'chats' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[540px]">
-          {/* Conversations List */}
-          <div
-            className={`lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col ${
+        /* Unified Viewport-Fitted Split Chat Workspace */
+        <div className="flex-1 min-h-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+          {/* Conversations Sidebar */}
+          <aside
+            className={`lg:col-span-4 min-h-0 flex flex-col lg:border-l border-slate-200 dark:border-slate-800 ${
               activeConversationId ? 'hidden lg:flex' : 'flex'
             }`}
           >
-            <div className="p-3.5 border-b border-slate-100 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300">
-              قائمة المحادثات ({conversations.length})
+            {/* Sidebar Search */}
+            <div className="shrink-0 p-3 border-b border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="بحث بالاسم أو رمز السائق..."
+                  className="w-full min-h-[40px] pr-9 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-teal-700"
+                />
+              </div>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-              {conversations.length === 0 ? (
-                <div className="p-6 text-center space-y-2">
-                  <MessageCircle className="w-9 h-9 mx-auto text-slate-400" />
-                  <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                    لا توجد محادثات مفتوحة بعد
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    اختر سائقاً من الخريطة أو صفحة المشاوير واضغط «بدء محادثة داخلية».
-                  </p>
+
+            {/* Conversations List */}
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredConversations.length === 0 ? (
+                <div className="p-6 text-center space-y-3 flex flex-col items-center justify-center h-full">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
+                    <MessageCircle className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1 max-w-xs">
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                      {searchTerm.trim()
+                        ? 'لا توجد نتائج مطابقة للبحث'
+                        : 'لا توجد محادثات مفتوحة بعد'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {searchTerm.trim()
+                        ? 'جرّب البحث باسم مختلف أو امسح مربع البحث.'
+                        : 'ابدأ محادثة مباشرة مع أي سائق معتمد لتنسيق نقطة التجمع والأجرة.'}
+                    </p>
+                  </div>
+                  {!searchTerm.trim() &&
+                    onStartConversationWithDriver &&
+                    availableDriversToStart.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNewChatModal(true)}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold flex items-center gap-2 transition-colors"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>بدء محادثة مع سائق</span>
+                      </button>
+                    )}
                 </div>
               ) : (
-                conversations.map((conv) => {
+                filteredConversations.map((conv) => {
                   const unread = unreadForMe(conv);
                   const selected = activeConv?.id === conv.id;
+                  const name = counterpartName(conv);
                   return (
                     <button
                       key={conv.id}
                       type="button"
+                      aria-current={selected ? 'true' : undefined}
                       onClick={() => onSelectConversation(conv.id)}
-                      className={`w-full text-right p-3.5 transition-colors flex items-start justify-between gap-2 ${
+                      className={`w-full min-h-[72px] text-right px-3.5 py-3 transition-colors flex items-center gap-3 ${
                         selected
-                          ? 'bg-teal-50 dark:bg-teal-950/40'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          ? 'bg-teal-50/90 dark:bg-teal-950/45'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                          {counterpartName(conv)}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {conv.lastMessagePreview || 'بدأت محادثة جديدة'}
-                        </p>
+                      <div
+                        className={`w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-sm shrink-0 ${
+                          selected
+                            ? 'bg-[#0B4F4A] text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {getInitials(name)}
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {conv.lastMessageAt
-                            ? new Date(conv.lastMessageAt).toLocaleTimeString('ar-YE', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
-                            : ''}
-                        </span>
-                        {unread > 0 && (
-                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0B4F4A] text-white text-[10px] font-mono font-bold flex items-center justify-center">
-                            {unread}
+
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            {name}
+                          </p>
+                          <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0">
+                            {formatChatTime(conv.lastMessageAt)}
                           </span>
-                        )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {conv.lastMessagePreview || 'بدأت محادثة جديدة'}
+                          </p>
+                          {unread > 0 && (
+                            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0B4F4A] text-white text-[10px] font-mono-tabular font-extrabold flex items-center justify-center shrink-0">
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </button>
                   );
                 })
               )}
             </div>
-          </div>
+          </aside>
 
-          {/* Active Thread */}
-          <div
-            className={`lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden ${
+          {/* Active Conversation Thread */}
+          <section
+            className={`lg:col-span-8 min-h-0 flex flex-col bg-slate-50/50 dark:bg-slate-950/30 ${
               !activeConversationId ? 'hidden lg:flex' : 'flex'
             }`}
           >
             {!activeConv ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500">
-                <MessageCircle className="w-12 h-12 text-slate-300 dark:text-slate-700 mb-2" />
-                <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                  اختر محادثة لعرض الرسائل
-                </p>
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <div className="w-16 h-16 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-teal-800 dark:text-teal-300">
+                  <MessageCircle className="w-8 h-8" />
+                </div>
+                <div className="space-y-1 max-w-sm">
+                  <p className="text-base font-extrabold text-slate-800 dark:text-slate-200">
+                    اختر محادثة لعرض الرسائل
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    تظهر هنا رسائلك النصية والصوتية وصور مواقع التجمع مع السائقين والركاب.
+                  </p>
+                </div>
+                {onStartConversationWithDriver && availableDriversToStart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewChatModal(true)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold flex items-center gap-2 transition-colors"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>محادثة جديدة مع سائق</span>
+                  </button>
+                )}
               </div>
             ) : (
               <>
-                {/* Thread Top Bar */}
-                <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/40">
-                  <div className="flex items-center gap-2 min-w-0">
+                {/* Thread Header */}
+                <div className="shrink-0 px-3.5 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <button
                       type="button"
                       onClick={() => onSelectConversation(null)}
-                      className="lg:hidden min-h-[40px] min-w-[40px] rounded-xl border border-slate-300 dark:border-slate-700 flex items-center justify-center"
+                      className="lg:hidden min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                       aria-label="العودة لقائمة المحادثات"
                     >
                       <ArrowRight className="w-4 h-4" />
                     </button>
+
+                    <div className="w-10 h-10 rounded-full bg-teal-50 dark:bg-teal-950/70 text-[#0B4F4A] dark:text-teal-300 font-extrabold text-sm flex items-center justify-center shrink-0">
+                      {getInitials(counterpartName(activeConv))}
+                    </div>
+
                     <div className="min-w-0">
-                      <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      <p className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                         {counterpartName(activeConv)}
                       </p>
-                      <p className="text-[11px] text-slate-500">
-                        محادثة خاصة بين الراكب والسائق • رمز السائق {activeConv.driverCode}
-                      </p>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <span className="font-mono-tabular">{counterpartMeta(activeConv)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">محادثة خاصة محمية</span>
+                      </div>
                     </div>
                   </div>
+
                   <button
                     type="button"
                     onClick={() => {
                       setReportTargetMsg(null);
                       setShowReportModal(true);
                     }}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/80 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
                   >
-                    <Flag className="w-3.5 h-3.5" />
-                    إبلاغ عن المحادثة
+                    <Flag className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">إبلاغ عن المحادثة</span>
+                    <span className="sm:hidden">إبلاغ</span>
                   </button>
                 </div>
 
-                {/* Messages Scroll */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px] bg-slate-50/50 dark:bg-slate-950/30">
-                  {messages.length === 0 ? (
-                    <p className="text-xs text-center text-slate-400 py-10">
-                      ابدأ المحادثة بإرسال رسالة نصية أو صوتية أو صورة موقع التجمع.
-                    </p>
-                  ) : (
-                    messages.map((m) => {
-                      const isMine = m.senderUid === user.uid;
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex flex-col ${isMine ? 'items-start' : 'items-end'}`}
-                        >
-                          <div
-                            className={`max-w-[85%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 space-y-2 border ${
-                              isMine
-                                ? 'bg-[#0B4F4A] text-white border-[#093e3a]'
-                                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-700'
-                            }`}
-                          >
-                            {m.type === 'image' && m.mediaDataUrl && (
-                              <img
-                                src={m.mediaDataUrl}
-                                alt="مرفق المحادثة"
-                                className="rounded-xl max-h-60 object-contain bg-black/10"
-                              />
-                            )}
-                            {m.type === 'audio' && m.mediaDataUrl && (
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-1.5 text-[11px] opacity-85">
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                  <span>رسالة صوتية ({m.audioDurationSec || 1} ثانية)</span>
-                                </div>
-                                <audio controls src={m.mediaDataUrl} className="w-56 sm:w-64 h-9" />
+                {/* Messages Scroll Viewport */}
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                  <div
+                    ref={messagesScrollRef}
+                    onScroll={handleScrollContainer}
+                    className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-2.5"
+                  >
+                    {messages.length === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center text-center py-8 px-4 space-y-4">
+                        <div className="space-y-1 max-w-sm">
+                          <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                            بداية محادثة جديدة مع {counterpartName(activeConv)}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            أرسل رسالة نصية أو صورة لموقع التجمع أو تسجيلاً صوتياً سريعاً.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2 max-w-md">
+                          {QUICK_STARTER_PHRASES.map((phrase) => (
+                            <button
+                              key={phrase}
+                              type="button"
+                              disabled={sending}
+                              onClick={() => void sendTextMessageDirect(phrase)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                            >
+                              {phrase}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      messages.map((m, idx) => {
+                        const isMine = m.senderUid === user.uid;
+                        const prev = idx > 0 ? messages[idx - 1] : null;
+                        const showDayHeading =
+                          !prev || getDateGroupKey(prev.createdAt) !== getDateGroupKey(m.createdAt);
+
+                        return (
+                          <React.Fragment key={m.id}>
+                            {showDayHeading && (
+                              <div className="py-2 flex items-center justify-center">
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                  {formatDayHeading(m.createdAt)}
+                                </span>
                               </div>
                             )}
-                            {m.body && <p className="text-xs sm:text-sm leading-relaxed">{m.body}</p>}
 
-                            <div className="flex items-center justify-between gap-3 text-[10px] opacity-80 font-mono">
-                              <span>
-                                {m.createdAt
-                                  ? new Date(String(m.createdAt)).toLocaleTimeString('ar-YE', {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })
-                                  : 'الآن'}
-                              </span>
-                              <div className="flex items-center gap-2">
-                                {!isMine && (
+                            <div className={`flex flex-col ${isMine ? 'items-start' : 'items-end'}`}>
+                              <div
+                                className={`max-w-[84%] sm:max-w-[72%] lg:max-w-[66%] rounded-2xl px-3.5 py-2.5 space-y-1.5 border ${
+                                  isMine
+                                    ? 'bg-[#0B4F4A] text-white border-[#093e3a] rounded-tr-sm'
+                                    : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-800 rounded-tl-sm'
+                                }`}
+                              >
+                                {m.type === 'image' && m.mediaDataUrl && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setReportTargetMsg(m);
-                                      setShowReportModal(true);
-                                    }}
-                                    className="underline hover:text-rose-500"
+                                    onClick={() => setLightboxImageUrl(m.mediaDataUrl)}
+                                    className="block w-full overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                    title="عرض الصورة بالحجم الكامل"
                                   >
-                                    إبلاغ
+                                    <img
+                                      src={m.mediaDataUrl}
+                                      alt="مرفق المحادثة"
+                                      referrerPolicy="no-referrer"
+                                      className="max-h-64 w-full object-cover rounded-xl bg-black/10"
+                                    />
                                   </button>
                                 )}
-                                {isMine && (
-                                  <span title={m.status === 'read' ? 'تمت القراءة' : 'تم الإرسال'}>
-                                    {m.status === 'read' ? (
-                                      <CheckCheck className="w-3.5 h-3.5 text-sky-300 inline" />
-                                    ) : (
-                                      <Check className="w-3.5 h-3.5 inline" />
-                                    )}
-                                  </span>
+
+                                {m.type === 'audio' && m.mediaDataUrl && (
+                                  <div className="space-y-1.5 min-w-[190px] max-w-[260px]">
+                                    <div className="flex items-center justify-between gap-2 text-[11px] opacity-90">
+                                      <span className="flex items-center gap-1.5">
+                                        <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                                        <span>رسالة صوتية</span>
+                                      </span>
+                                      <span className="font-mono-tabular">
+                                        {formatDuration(m.audioDurationSec || 1)}
+                                      </span>
+                                    </div>
+                                    <audio
+                                      controls
+                                      src={m.mediaDataUrl}
+                                      className="w-full h-9"
+                                    />
+                                  </div>
                                 )}
+
+                                {m.body && (
+                                  <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">
+                                    {m.body}
+                                  </p>
+                                )}
+
+                                <div className="flex items-center justify-between gap-3 pt-0.5 text-[10px] opacity-80 font-mono-tabular">
+                                  <span>{formatChatTime(m.createdAt) || 'الآن'}</span>
+                                  <div className="flex items-center gap-2">
+                                    {!isMine && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReportTargetMsg(m);
+                                          setShowReportModal(true);
+                                        }}
+                                        className="font-sans underline hover:text-rose-500"
+                                      >
+                                        إبلاغ
+                                      </button>
+                                    )}
+                                    {isMine && (
+                                      <span title={m.status === 'read' ? 'تمت القراءة' : 'تم الإرسال'}>
+                                        {m.status === 'read' ? (
+                                          <CheckCheck className="w-3.5 h-3.5 text-sky-300 inline" />
+                                        ) : (
+                                          <Check className="w-3.5 h-3.5 inline" />
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </div>
-                      );
-                    })
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
+
+                  {showScrollBottom && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+                      }
+                      aria-label="الانتقال لأحدث الرسائل"
+                      className="absolute bottom-3 left-4 w-10 h-10 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shadow-md flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
                   )}
-                  <div ref={messagesEndRef} />
                 </div>
 
-                {/* Composer Bar */}
+                {/* Responsive Composer Bar */}
                 <form
                   onSubmit={handleSendText}
-                  className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900"
+                  className="shrink-0 p-2.5 sm:p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-end gap-2"
                 >
                   <input
                     ref={fileInputRef}
@@ -581,61 +925,89 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                     className="hidden"
                     onChange={handleImagePick}
                   />
+
                   <button
                     type="button"
                     disabled={sending || isRecording}
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0 transition-colors"
                     title="إرسال صورة"
+                    aria-label="إرسال صورة"
                   >
                     <ImageIcon className="w-5 h-5" />
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={isRecording ? stopVoiceRecording : () => void startVoiceRecording()}
-                    className={`min-h-[44px] px-3 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-bold transition-colors ${
-                      isRecording
-                        ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
-                        : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                    title={isRecording ? 'إيقاف وإرسال الصوت' : 'تسجيل رسالة صوتية'}
-                  >
-                    {isRecording ? (
-                      <>
-                        <Square className="w-4 h-4 fill-current" />
-                        <span className="font-mono">{recordSeconds}ث</span>
-                      </>
-                    ) : (
-                      <Mic className="w-5 h-5" />
-                    )}
-                  </button>
+                  {isRecording ? (
+                    <div className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-600 shrink-0" />
+                        <span className="text-xs font-bold text-rose-800 dark:text-rose-200 truncate">
+                          جاري التسجيل الصوتي
+                        </span>
+                        <span className="font-mono-tabular text-xs font-extrabold text-rose-700 dark:text-rose-300 shrink-0">
+                          {formatDuration(recordSeconds)} / 0:25
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceRecording(true)}
+                          className="min-h-[36px] px-2.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800"
+                        >
+                          إلغاء
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceRecording(false)}
+                          className="min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                          <Square className="w-3.5 h-3.5 fill-current" />
+                          <span>إرسال</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => void startVoiceRecording()}
+                        className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0 transition-colors"
+                        title="تسجيل رسالة صوتية"
+                        aria-label="تسجيل رسالة صوتية"
+                      >
+                        <Mic className="w-5 h-5" />
+                      </button>
 
-                  <input
-                    type="text"
-                    value={textBody}
-                    onChange={(e) => setTextBody(e.target.value)}
-                    disabled={isRecording}
-                    maxLength={2000}
-                    placeholder={
-                      isRecording ? 'جاري تسجيل الرسالة الصوتية...' : 'اكتب رسالتك هنا...'
-                    }
-                    className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-white"
-                  />
+                      <textarea
+                        ref={textareaRef}
+                        rows={1}
+                        value={textBody}
+                        onChange={(e) => setTextBody(e.target.value)}
+                        onKeyDown={handleTextareaKeyDown}
+                        maxLength={2000}
+                        placeholder="اكتب رسالتك هنا..."
+                        className="flex-1 min-w-0 min-h-[44px] max-h-28 py-2.5 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base sm:text-sm text-slate-900 dark:text-white resize-none focus:outline-none focus:border-teal-700 leading-snug"
+                      />
 
-                  <button
-                    type="submit"
-                    disabled={sending || isRecording || !textBody.trim()}
-                    className="min-h-[44px] min-w-[48px] px-4 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] disabled:opacity-50 text-white flex items-center justify-center"
-                    aria-label="إرسال الرسالة"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
+                      <button
+                        type="submit"
+                        disabled={sending || !textBody.trim()}
+                        className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] disabled:opacity-45 text-white flex items-center justify-center shrink-0 transition-colors"
+                        aria-label="إرسال الرسالة"
+                      >
+                        {sending ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                      </button>
+                    </>
+                  )}
                 </form>
               </>
             )}
-          </div>
+          </section>
         </div>
       ) : (
         /* Moderated Chat Reports Review Tab */
@@ -662,11 +1034,11 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                   key={rep.id}
                   className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-rose-700 dark:text-rose-300">
                       مُبلّغ: {rep.reporterName} ← ضد: {rep.reportedName}
                     </span>
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    <span className="font-bold text-slate-600 dark:text-slate-300">
                       الحالة: {CHAT_REPORT_STATUS_LABELS[rep.status]}
                     </span>
                   </div>
@@ -686,19 +1058,19 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                         setReviewNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))
                       }
                       placeholder="ملاحظة المراجعة الإدارية..."
-                      className="flex-1 min-w-[200px] min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-xs"
+                      className="flex-1 min-w-[200px] min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-white"
                     />
                     <button
                       type="button"
                       onClick={() => void handleReviewReport(rep, 'action_taken')}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-700 text-white text-xs font-bold"
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-700 text-white text-xs font-bold whitespace-nowrap"
                     >
                       تأكيد المخالفة واتخاذ إجراء
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleReviewReport(rep, 'dismissed')}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold whitespace-nowrap"
                     >
                       إغلاق البلاغ
                     </button>
@@ -707,6 +1079,110 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* New Driver Conversation Picker Modal */}
+      {showNewChatModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden flex flex-col max-h-[80dvh]">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-[#0B4F4A] dark:text-teal-300" />
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  بدء محادثة مباشرة مع سائق
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewChatModal(false)}
+                className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={driverSearch}
+                  onChange={(e) => setDriverSearch(e.target.value)}
+                  placeholder="ابحث باسم السائق أو الرمز أو المنطقة..."
+                  className="w-full min-h-[40px] pr-9 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-teal-700"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {availableDriversToStart.length === 0 ? (
+                <p className="p-6 text-center text-xs text-slate-500">
+                  لا يوجد سائقون متاحون مطابقون للبحث.
+                </p>
+              ) : (
+                availableDriversToStart.map((drv) => (
+                  <button
+                    key={drv.id}
+                    type="button"
+                    disabled={startingDriverId === drv.id}
+                    onClick={() => void handleStartWithDriver(drv)}
+                    className="w-full p-3.5 text-right hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-between gap-3 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-teal-50 dark:bg-teal-950/60 text-[#0B4F4A] dark:text-teal-300 font-extrabold text-sm flex items-center justify-center shrink-0">
+                        {getInitials(drv.fullName)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {drv.fullName}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <span className="font-mono-tabular">{drv.driverCode}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{VEHICLE_TYPE_LABELS[drv.vehicleType]}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{drv.areaName}</span>
+                        </p>
+                      </div>
+                    </div>
+                    {startingDriverId === drv.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-teal-700 shrink-0" />
+                    ) : (
+                      <span className="text-xs font-bold text-[#0B4F4A] dark:text-teal-300 shrink-0">
+                        مراسلة
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Image Lightbox */}
+      {lightboxImageUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImageUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            className="absolute top-4 left-4 min-h-[44px] min-w-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+            aria-label="إغلاق معاينة الصورة"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt="معاينة الصورة المرفقة"
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-[85dvh] rounded-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
 

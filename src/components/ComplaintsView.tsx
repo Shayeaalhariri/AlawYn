@@ -11,7 +11,8 @@ import {
   Send,
   ShieldAlert,
 } from 'lucide-react';
-import { auth, formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { formatRelativeAgeArabic } from '../services/busLocationService';
 import {
   appendReporterComplaintNote,
@@ -86,7 +87,8 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const isFirebaseAuthenticated = Boolean(auth.currentUser);
+  const firebaseUser = useFirebaseAuthUser();
+  const isFirebaseAuthenticated = Boolean(firebaseUser);
 
   useEffect(() => {
     if (prefillTrip) {
@@ -237,27 +239,27 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
     [staffComplaints]
   );
 
-  const getStatusBadgeStyle = (status: ComplaintStatus) => {
+  const getStatusTextStyle = (status: ComplaintStatus) => {
     switch (status) {
       case 'resolved':
-        return 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300';
+        return 'text-emerald-700 dark:text-emerald-300';
       case 'under_review':
-        return 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300';
+        return 'text-amber-700 dark:text-amber-300';
       case 'rejected':
-        return 'border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300';
+        return 'text-rose-700 dark:text-rose-300';
       default:
-        return 'border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300';
+        return 'text-teal-700 dark:text-teal-300';
     }
   };
 
   return (
     <div className="space-y-5">
       {/* Header & Tabs */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <MessageSquareWarning className="h-5 w-5 text-teal-800 dark:text-teal-400" />
+              <MessageSquareWarning className="h-5 w-5 text-teal-700 dark:text-teal-400" />
               <span>مركز الشكاوى والبلاغات</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -270,9 +272,9 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('my')}
-            className={`min-h-[44px] rounded-xl px-4 py-2 font-bold flex items-center gap-2 transition-colors ${
+            className={`min-h-[44px] rounded-xl px-4 py-2 font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'my'
-                ? 'bg-teal-800 text-white'
+                ? 'bg-teal-700 dark:bg-teal-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -284,9 +286,9 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('staff')}
-              className={`min-h-[44px] rounded-xl px-4 py-2 font-bold flex items-center gap-2 transition-colors ${
+              className={`min-h-[44px] rounded-xl px-4 py-2 font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'staff'
-                  ? 'bg-teal-800 text-white'
+                  ? 'bg-teal-700 dark:bg-teal-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -328,7 +330,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
           {/* Submission Form */}
           <form
             onSubmit={handleSubmitComplaint}
-            className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 text-xs"
+            className="lg:col-span-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs"
           >
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-amber-600" />
@@ -343,7 +345,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ComplaintCategory)}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-semibold"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 font-semibold"
                 >
                   {(Object.keys(COMPLAINT_CATEGORY_LABELS) as ComplaintCategory[]).map((cat) => (
                     <option key={cat} value={cat}>
@@ -360,7 +362,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 <select
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as ComplaintPriority)}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-semibold"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 font-semibold"
                 >
                   {(Object.keys(COMPLAINT_PRIORITY_LABELS) as ComplaintPriority[]).map((pr) => (
                     <option key={pr} value={pr}>
@@ -384,7 +386,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                     const found = myTrips.find((t) => t.id === tid);
                     if (found) setSelectedDriverId(found.driverId);
                   }}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2"
                 >
                   <option value="">بدون ربط بمشوار محدد</option>
                   {myTrips.map((t) => (
@@ -404,7 +406,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 <select
                   value={selectedDriverId}
                   onChange={(e) => setSelectedDriverId(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2"
                 >
                   <option value="">شكوى عامة / تقنية دون تحديد سائق</option>
                   {drivers.map((d) => (
@@ -428,7 +430,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="مثال: طلب أجرة أعلى من التسعيرة الرسمية"
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2"
               />
             </div>
 
@@ -444,14 +446,14 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="اشرح تفاصيل الواقعة، الوقت والمكان في عدن، وأي معلومات تساعد الإدارة في المعالجة السريعة..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-5 py-2.5 font-extrabold disabled:opacity-50"
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-5 py-2.5 font-extrabold disabled:opacity-50"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -469,14 +471,14 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
             </h2>
 
             {myComplaints.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
+              <div className="rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 لم تقدم أي شكاوى أو بلاغات حتى الآن. عند إرسال أي شكوى ستظهر هنا مع متابعة حالة المراجعة.
               </div>
             ) : (
               myComplaints.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 text-xs"
+                  className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3 text-xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -485,11 +487,11 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                           {c.complaintCode}
                         </strong>
                         <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">
+                        <span className="text-slate-500 dark:text-slate-400">
                           {COMPLAINT_CATEGORY_LABELS[c.category]}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">
+                        <span className="text-slate-500 dark:text-slate-400">
                           {formatRelativeAgeArabic(String(c.createdAt || ''))}
                         </span>
                       </div>
@@ -498,11 +500,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                       </h3>
                     </div>
 
-                    <span
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${getStatusBadgeStyle(
-                        c.status
-                      )}`}
-                    >
+                    <span className={`text-xs font-extrabold ${getStatusTextStyle(c.status)}`}>
                       {COMPLAINT_STATUS_LABELS[c.status]}
                     </span>
                   </div>
@@ -527,20 +525,20 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                         maxLength={1500}
                         value={editDescDraft}
                         onChange={(e) => setEditDescDraft(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2"
                       />
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleSaveReporterFollowup(c)}
-                          className="min-h-[38px] rounded-xl bg-teal-800 text-white px-4 py-1.5 font-bold"
+                          className="min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 font-bold"
                         >
                           حفظ التعديل
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-bold"
+                          className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 font-bold"
                         >
                           إلغاء
                         </button>
@@ -553,7 +551,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                   )}
 
                   {c.resolutionNote && (
-                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
+                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
                       <div className="font-bold text-emerald-900 dark:text-emerald-200">
                         رد الإدارة ({c.reviewedByName || 'فريق الرقابة'}):
                       </div>
@@ -571,7 +569,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                           setEditingId(c.id);
                           setEditDescDraft(c.description);
                         }}
-                        className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                         <span>إضافة تفاصيل قبل المراجعة</span>
@@ -617,7 +615,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
           </div>
 
           {/* Search & Status Filters */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="relative flex-1 min-w-[220px]">
               <Search className="h-4 w-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
               <input
@@ -625,7 +623,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="ابحث برقم الشكوى، اسم المبلّغ، كود السائق، أو رقم المشوار..."
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 py-2"
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white pr-9 pl-3 py-2"
               />
             </div>
 
@@ -635,9 +633,9 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`min-h-[40px] rounded-xl px-3.5 py-1.5 font-bold transition-colors ${
+                  className={`min-h-[44px] rounded-xl px-3.5 py-2 font-bold transition-colors whitespace-nowrap shrink-0 ${
                     statusFilter === st
-                      ? 'bg-teal-800 text-white'
+                      ? 'bg-teal-700 dark:bg-teal-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
@@ -649,7 +647,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
 
           {/* Staff Complaints Queue */}
           {filteredStaffComplaints.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
+            <div className="rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
               لا توجد شكاوى مطابقة للتصفية الحالية.
             </div>
           ) : (
@@ -659,7 +657,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                 return (
                   <div
                     key={c.id}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3 text-xs"
+                    className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3 text-xs"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
@@ -672,11 +670,11 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                             أهمية: {COMPLAINT_PRIORITY_LABELS[c.priority]}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="text-slate-500">
+                          <span className="text-slate-500 dark:text-slate-400">
                             {COMPLAINT_CATEGORY_LABELS[c.category]}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="text-slate-500">
+                          <span className="text-slate-500 dark:text-slate-400">
                             {formatRelativeAgeArabic(String(c.createdAt || ''))}
                           </span>
                         </div>
@@ -698,12 +696,8 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${getStatusBadgeStyle(
-                            c.status
-                          )}`}
-                        >
+                      <div className="flex items-center gap-3">
+                        <span className={`text-xs font-extrabold ${getStatusTextStyle(c.status)}`}>
                           {COMPLAINT_STATUS_LABELS[c.status]}
                         </span>
                         <button
@@ -718,7 +712,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                               setStaffNoteDraft(c.resolutionNote || '');
                             }
                           }}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white px-3.5 py-1.5 font-bold"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-2 font-bold whitespace-nowrap"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
                           <span>{isReviewOpen ? 'إغلاق' : 'مراجعة واتخاذ إجراء'}</span>
@@ -726,7 +720,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                       </div>
                     </div>
 
-                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3">
+                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-3">
                       {c.description}
                     </p>
 
@@ -737,7 +731,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                     )}
 
                     {isReviewOpen && (
-                      <div className="rounded-xl border border-teal-700/30 bg-teal-50/40 dark:bg-teal-950/30 p-4 space-y-3">
+                      <div className="rounded-2xl border border-teal-700/30 bg-teal-50/40 dark:bg-teal-950/30 p-4 space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -748,7 +742,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                               onChange={(e) =>
                                 setStaffStatusDraft(e.target.value as ComplaintStatus)
                               }
-                              className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 font-bold"
                             >
                               {(Object.keys(COMPLAINT_STATUS_LABELS) as ComplaintStatus[]).map(
                                 (st) => (
@@ -769,7 +763,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                               onChange={(e) =>
                                 setStaffPriorityDraft(e.target.value as ComplaintPriority)
                               }
-                              className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 font-bold"
                             >
                               {(Object.keys(COMPLAINT_PRIORITY_LABELS) as ComplaintPriority[]).map(
                                 (pr) => (
@@ -792,7 +786,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                             value={staffNoteDraft}
                             onChange={(e) => setStaffNoteDraft(e.target.value)}
                             placeholder="اكتب الإجراء المتخذ أو نتيجة التحقيق..."
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2"
                           />
                         </div>
 
@@ -800,7 +794,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setReviewingId(null)}
-                            className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-1.5 font-bold"
+                            className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 font-bold"
                           >
                             إلغاء
                           </button>
@@ -808,7 +802,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                             type="button"
                             disabled={savingStaffId === c.id}
                             onClick={() => handleStaffSave(c)}
-                            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-1.5 font-extrabold disabled:opacity-50"
+                            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-2 font-extrabold disabled:opacity-50 whitespace-nowrap"
                           >
                             {savingStaffId === c.id ? (
                               <Loader2 className="h-4 w-4 animate-spin" />

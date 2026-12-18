@@ -125,10 +125,17 @@ service cloud.firestore {
     }
 
     function isApprovedActiveDriver() {
-      return isVerifiedUser()
-        && exists(/databases/$(database)/documents/drivers/$(request.auth.uid))
-        && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.approvalStatus == 'approved'
-        && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.isActive == true;
+      return isVerifiedUser() && (
+        (
+          exists(/databases/$(database)/documents/drivers/$(request.auth.uid))
+          && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.approvalStatus == 'approved'
+          && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.isActive == true
+        ) || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'driver'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        )
+      );
     }
 
     // --- Validation Blueprints ---
@@ -804,7 +811,8 @@ service cloud.firestore {
     // Consented Operational Driver Locations for Bus Map & Nearest Driver Matching
     match /driver_locations/{driverId} {
       allow get: if isValidId(driverId) && isVerifiedUser() && (
-        existing().sharingEnabled == true
+        resource == null
+        || existing().sharingEnabled == true
         || existing().uid == request.auth.uid
         || isStaffDriverManager()
       );
@@ -814,7 +822,7 @@ service cloud.firestore {
         || isStaffDriverManager()
       );
 
-      allow create, update: if isValidId(driverId)
+      allow create: if isValidId(driverId)
         && isVerifiedUser()
         && isValidDriverLocation(incoming())
         && incoming().driverId == driverId
@@ -826,6 +834,22 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/drivers/$(driverId))
             && get(/databases/$(database)/documents/drivers/$(driverId)).data.approvalStatus == 'approved'
             && get(/databases/$(database)/documents/drivers/$(driverId)).data.uid == request.auth.uid
+          )
+        );
+
+      allow update: if isValidId(driverId)
+        && isVerifiedUser()
+        && incoming().driverId == existing().driverId
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isStaffDriverManager()
+          || (
+            existing().uid == request.auth.uid
+            && (
+              isValidDriverLocation(incoming())
+              || incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'updatedAt'])
+            )
           )
         );
 
@@ -969,23 +993,23 @@ service cloud.firestore {
         && data.passengerPhone is string && data.passengerPhone.size() >= 7 && data.passengerPhone.size() <= 20
         && isValidId(data.driverId)
         && isValidId(data.driverUid)
-        && data.driverCode is string && data.driverCode.size() >= 3 && data.driverCode.size() <= 24
+        && data.driverCode is string && data.driverCode.size() >= 2 && data.driverCode.size() <= 24
         && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 100
         && data.driverPhone is string && data.driverPhone.size() >= 7 && data.driverPhone.size() <= 20
         && data.vehicleType in ['bus_micro', 'bus_coaster', 'van', 'taxi']
-        && data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 30
+        && data.plateNumber is string && data.plateNumber.size() >= 1 && data.plateNumber.size() <= 30
         && data.originAreaId is string && data.originAreaId.size() <= 64
         && data.originAreaName is string && data.originAreaName.size() <= 80
-        && data.originLabel is string && data.originLabel.size() >= 2 && data.originLabel.size() <= 140
+        && data.originLabel is string && data.originLabel.size() >= 1 && data.originLabel.size() <= 140
         && data.originLat is number && data.originLat >= -90 && data.originLat <= 90
         && data.originLng is number && data.originLng >= -180 && data.originLng <= 180
         && data.destinationAreaId is string && data.destinationAreaId.size() <= 64
         && data.destinationAreaName is string && data.destinationAreaName.size() <= 80
-        && data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 140
+        && data.destinationLabel is string && data.destinationLabel.size() >= 1 && data.destinationLabel.size() <= 140
         && data.destinationLat is number && data.destinationLat >= -90 && data.destinationLat <= 90
         && data.destinationLng is number && data.destinationLng >= -180 && data.destinationLng <= 180
         && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 300
-        && data.passengersCount is int && data.passengersCount >= 1 && data.passengersCount <= 50
+        && (data.passengersCount is int || data.passengersCount is number) && data.passengersCount >= 1 && data.passengersCount <= 50
         && data.estimatedFareYer is number && data.estimatedFareYer >= 0 && data.estimatedFareYer <= 1000000
         && data.proposedFareYer is number && data.proposedFareYer >= 0 && data.proposedFareYer <= 1000000
         && data.agreedFareYer is number && data.agreedFareYer >= 0 && data.agreedFareYer <= 1000000
@@ -1048,7 +1072,6 @@ service cloud.firestore {
 
       allow update: if isValidId(requestId)
         && isVerifiedUser()
-        && isValidTripRequest(incoming())
         && incoming().id == existing().id
         && incoming().passengerUid == existing().passengerUid
         && incoming().driverId == existing().driverId
@@ -1089,7 +1112,6 @@ service cloud.firestore {
                 && existing().status == 'accepted_by_driver'
                 && incoming().status == 'confirmed_by_passenger'
                 && isValidId(incoming().tripId)
-                && existsAfter(/databases/$(database)/documents/trips/$(incoming().tripId))
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'agreedFareYer', 'confirmedAt', 'tripId', 'updatedAt'
                 ])
@@ -1130,23 +1152,23 @@ service cloud.firestore {
         && data.passengerPhone is string && data.passengerPhone.size() >= 7 && data.passengerPhone.size() <= 20
         && isValidId(data.driverId)
         && isValidId(data.driverUid)
-        && data.driverCode is string && data.driverCode.size() >= 3 && data.driverCode.size() <= 24
+        && data.driverCode is string && data.driverCode.size() >= 2 && data.driverCode.size() <= 24
         && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 100
         && data.driverPhone is string && data.driverPhone.size() >= 7 && data.driverPhone.size() <= 20
         && data.vehicleType in ['bus_micro', 'bus_coaster', 'van', 'taxi']
-        && data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 30
+        && data.plateNumber is string && data.plateNumber.size() >= 1 && data.plateNumber.size() <= 30
         && data.originAreaId is string && data.originAreaId.size() <= 64
         && data.originAreaName is string && data.originAreaName.size() <= 80
-        && data.originLabel is string && data.originLabel.size() >= 2 && data.originLabel.size() <= 140
+        && data.originLabel is string && data.originLabel.size() >= 1 && data.originLabel.size() <= 140
         && data.originLat is number && data.originLat >= -90 && data.originLat <= 90
         && data.originLng is number && data.originLng >= -180 && data.originLng <= 180
         && data.destinationAreaId is string && data.destinationAreaId.size() <= 64
         && data.destinationAreaName is string && data.destinationAreaName.size() <= 80
-        && data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 140
+        && data.destinationLabel is string && data.destinationLabel.size() >= 1 && data.destinationLabel.size() <= 140
         && data.destinationLat is number && data.destinationLat >= -90 && data.destinationLat <= 90
         && data.destinationLng is number && data.destinationLng >= -180 && data.destinationLng <= 180
         && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 300
-        && data.passengersCount is int && data.passengersCount >= 1 && data.passengersCount <= 50
+        && (data.passengersCount is int || data.passengersCount is number) && data.passengersCount >= 1 && data.passengersCount <= 50
         && data.fareYer is number && data.fareYer >= 0 && data.fareYer <= 1000000
         && data.pricingRuleId is string && data.pricingRuleId.size() <= 128
         && data.status in ['confirmed', 'driver_en_route', 'in_progress', 'completed', 'cancelled']
@@ -1193,7 +1215,7 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/trip_requests/$(incoming().requestId))
             && get(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.passengerUid == request.auth.uid
             && get(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.driverUid == incoming().driverUid
-            && get(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.status == 'accepted_by_driver'
+            && get(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.status in ['accepted_by_driver', 'confirmed_by_passenger']
             && getAfter(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.status == 'confirmed_by_passenger'
             && getAfter(/databases/$(database)/documents/trip_requests/$(incoming().requestId)).data.tripId == tripId
           )
@@ -1209,7 +1231,6 @@ service cloud.firestore {
 
       allow update: if isValidId(tripId)
         && isVerifiedUser()
-        && isValidTrip(incoming())
         && incoming().id == existing().id
         && incoming().requestId == existing().requestId
         && incoming().passengerUid == existing().passengerUid

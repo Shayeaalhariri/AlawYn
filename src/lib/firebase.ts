@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDocFromServer,
   initializeFirestore,
   persistentLocalCache,
@@ -14,12 +15,21 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
+    // Force long polling to prevent 10s WebChannel streaming timeouts in iframes,
+    // proxies, and unstable mobile networks.
+    experimentalForceLongPolling: true,
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager(),
     }),
   },
   firebaseConfig.firestoreDatabaseId
 );
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {});
+  });
+}
 
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
@@ -80,18 +90,27 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error) {
-      if (error.message.includes('the client is offline')) {
-        console.error('Firestore connection failed: client is offline or misconfigured.');
-        return false;
-      }
+      const msg = error.message.toLowerCase();
       // Permission denied confirms the Firestore server responded
-      if (error.message.includes('Missing or insufficient permissions') || error.message.includes('permission-denied')) {
+      if (msg.includes('missing or insufficient permissions') || msg.includes('permission-denied')) {
         return true;
+      }
+      if (
+        msg.includes('the client is offline') ||
+        msg.includes('could not reach') ||
+        msg.includes("didn't respond") ||
+        msg.includes('deadline-exceeded') ||
+        msg.includes('unavailable')
+      ) {
+        return false;
       }
     }
     return navigator.onLine;
@@ -104,11 +123,15 @@ export function formatFirestoreErrorMessageAr(
 ): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   let detail = raw;
+  let opType = '';
 
   try {
-    const parsed = JSON.parse(raw) as { error?: string; path?: string };
+    const parsed = JSON.parse(raw) as { error?: string; path?: string; operationType?: string };
     if (parsed?.error) {
       detail = parsed.error;
+    }
+    if (typeof parsed?.operationType === 'string') {
+      opType = parsed.operationType.toLowerCase();
     }
   } catch {
     // Plain error string
@@ -123,10 +146,20 @@ export function formatFirestoreErrorMessageAr(
     if (!auth.currentUser) {
       return 'أنت تتصفح حالياً بالجلسة المحلية دون مصادقة سحابية نشطة. لعرض البيانات الحية، سجّل الدخول عبر Google أو برقم الهاتف وكلمة المرور عند توفر الإنترنت.';
     }
+    if (opType === 'create' || opType === 'update' || opType === 'delete' || opType === 'write') {
+      return 'لا تملك صلاحية كافية لحفظ أو تعديل هذه البيانات حالياً. تأكد من صحة البيانات المدخلة أو حدّث الصفحة وحاول مرة أخرى.';
+    }
     return 'لا تملك صلاحية كافية لقراءة هذه البيانات، أو لم يتم نشر تحديثات قواعد Firestore (firestore.rules) في مشروع Firebase بعد.';
   }
 
-  if (lower.includes('client is offline') || lower.includes('network')) {
+  if (
+    lower.includes('client is offline') ||
+    lower.includes('network') ||
+    lower.includes('unavailable') ||
+    lower.includes('could not reach') ||
+    lower.includes("didn't respond") ||
+    lower.includes('deadline-exceeded')
+  ) {
     return 'تعذر الاتصال بالخادم حالياً؛ يتم عرض آخر البيانات المحفوظة محلياً.';
   }
 

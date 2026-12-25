@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -18,20 +19,34 @@ import {
   cacheTripRequestsList,
   cacheTripsList,
   enqueueOfflineOperation,
+  getCachedAppSettings,
   getCachedTripRequestsList,
   getCachedTripsList,
   setLastSyncTime,
 } from '../lib/offlineDb';
-import type {
-  DriverRecord,
-  TripRecord,
-  TripRequestRecord,
-  TripStatus,
-  UserProfile,
+import {
+  HIDDEN_PRICE_LABEL_AR,
+  SHOW_PRICES_PUBLICLY,
+  type DriverRecord,
+  type TripRecord,
+  type TripRequestRecord,
+  type TripStatus,
+  type UserProfile,
 } from '../types';
 import { updateDriverLocationAvailability } from './busLocationService';
 import { createAppNotification } from './notificationService';
 import { normalizePhoneNumber, sanitizeString, writeAuditLog } from './userService';
+
+async function isPublicPriceVisible(): Promise<boolean> {
+  try {
+    const cached = await getCachedAppSettings();
+    return typeof cached?.showPricesPublicly === 'boolean'
+      ? cached.showPricesPublicly
+      : SHOW_PRICES_PUBLICLY;
+  } catch {
+    return SHOW_PRICES_PUBLICLY;
+  }
+}
 
 function generateTripCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -305,8 +320,14 @@ export async function createTripRequest(
   const estimatedFareYer = Math.max(0, Math.round(Number(input.estimatedFareYer) || 0));
 
   const id = `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const passengerPhone = normalizePhoneNumber(passenger.phone) || '+967770000000';
-  const driverPhone = normalizePhoneNumber(input.driver.phone) || '+967770000000';
+  const passengerPhone = normalizePhoneNumber(passenger.phone || '');
+  const driverPhone = normalizePhoneNumber(input.driver.phone || '');
+  if (!passengerPhone || passengerPhone.length < 7) {
+    throw new Error('يرجى تحديث رقم هاتفك في الملف الشخصي قبل إرسال طلب المشوار.');
+  }
+  if (!driverPhone || driverPhone.length < 7) {
+    throw new Error('رقم هاتف السائق غير متوفر حالياً.');
+  }
 
   const record: Omit<TripRequestRecord, 'createdAt' | 'updatedAt'> = {
     id,
@@ -436,6 +457,7 @@ export async function driverAcceptTripRequest(
     newValue: `accepted_by_driver (${cleanFare} ر.ي)`,
   }).catch(() => {});
 
+  const pricesPublic = await isPublicPriceVisible();
   void createAppNotification({
     recipientUid: request.passengerUid,
     recipientRole: 'passenger',
@@ -443,7 +465,9 @@ export async function driverAcceptTripRequest(
     senderName: driverUser.fullName,
     type: 'trip_request_accepted',
     title: 'وافق السائق على طلب مشوارك',
-    body: `وافق السائق ${request.driverName} (${request.driverCode}) بسعر مقترح ${cleanFare.toLocaleString('ar-YE')} ر.ي. يرجى التأكيد النهائي.`,
+    body: pricesPublic
+      ? `وافق السائق ${request.driverName} (${request.driverCode}) بسعر مقترح ${cleanFare.toLocaleString('ar-YE')} ر.ي. يرجى التأكيد النهائي.`
+      : `وافق السائق ${request.driverName} (${request.driverCode}) على طلب مشوارك (${HIDDEN_PRICE_LABEL_AR}). يرجى التأكيد النهائي.`,
     targetSection: 'trips',
     targetEntityId: request.id,
   });
@@ -547,18 +571,27 @@ export async function passengerConfirmTripAndCreate(
     request.proposedFareYer > 0 ? request.proposedFareYer : request.estimatedFareYer;
   const finalFare = Math.max(0, Math.round(Number(rawFare) || 0));
 
+  const resolvedPassengerPhone =
+    normalizePhoneNumber(request.passengerPhone || passenger.phone || '') ||
+    (request.passengerPhone || passenger.phone || '').trim().slice(0, 20);
+  const resolvedDriverPhone =
+    normalizePhoneNumber(request.driverPhone || '') || (request.driverPhone || '').trim().slice(0, 20);
+  if (resolvedPassengerPhone.length < 7 || resolvedDriverPhone.length < 7) {
+    throw new Error('بيانات أرقام الهاتف في الطلب غير مكتملة لتأكيد المشوار.');
+  }
+
   const tripRecord: Omit<TripRecord, 'createdAt' | 'updatedAt'> = {
     id: tripId,
     tripCode,
     requestId: request.id,
     passengerUid: request.passengerUid || passenger.uid,
     passengerName: (request.passengerName || passenger.fullName || 'الراكب').trim().slice(0, 100) || 'الراكب',
-    passengerPhone: (request.passengerPhone || passenger.phone || '+967770000000').trim().slice(0, 20) || '+967770000000',
+    passengerPhone: resolvedPassengerPhone.slice(0, 20),
     driverId: request.driverId,
     driverUid: request.driverUid,
     driverCode: (request.driverCode || 'AW-DRV').trim().slice(0, 24) || 'AW-DRV',
     driverName: (request.driverName || 'السائق').trim().slice(0, 100) || 'السائق',
-    driverPhone: (request.driverPhone || '+967770000000').trim().slice(0, 20) || '+967770000000',
+    driverPhone: resolvedDriverPhone.slice(0, 20),
     vehicleType: request.vehicleType || 'bus_micro',
     plateNumber: (request.plateNumber || '12345').trim().slice(0, 30) || '12345',
     originAreaId: (request.originAreaId || 'aden_general').trim().slice(0, 64) || 'aden_general',
@@ -677,10 +710,9 @@ export async function updateTripLifecycle(
       if (isDriver) {
         const drvSnap = await getDoc(doc(db, 'drivers', trip.driverId));
         if (drvSnap.exists()) {
-          const currentTrips = Number(drvSnap.data()?.tripsCount ?? 0);
           batch.update(doc(db, 'drivers', trip.driverId), {
             availabilityStatus: 'available',
-            tripsCount: currentTrips + 1,
+            tripsCount: increment(1),
             updatedAt: serverTimestamp(),
           });
         }
@@ -747,7 +779,10 @@ export async function updateTripLifecycle(
     completed: {
       type: 'trip_completed',
       title: `اكتمل المشوار — ${trip.tripCode}`,
-      body: `تم إنهاء المشوار بنجاح (${trip.fareYer.toLocaleString('ar-YE')} ر.ي). نتمنى لك رحلة سعيدة!`,
+      body:
+        recipientRole === 'passenger' && !(await isPublicPriceVisible())
+          ? `تم إنهاء المشوار بنجاح (${HIDDEN_PRICE_LABEL_AR}). نتمنى لك رحلة سعيدة!`
+          : `تم إنهاء المشوار بنجاح (${trip.fareYer.toLocaleString('ar-YE')} ر.ي). نتمنى لك رحلة سعيدة!`,
     },
     cancelled: {
       type: 'trip_cancelled',

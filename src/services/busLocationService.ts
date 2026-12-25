@@ -14,6 +14,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { isDriverPubliclyVisible } from './subscriptionService';
+import { shouldDriverBeVisibleToPassengers } from '../utils/driverAvailability';
 import {
   cacheDriverLocationsList,
   cacheRoutesList,
@@ -446,7 +448,7 @@ export function rankDriversForPassenger(params: {
   });
 
   const approvedActive = drivers.filter(
-    (d) => d.approvalStatus === 'approved' && d.isActive
+    (d) => isDriverPubliclyVisible(d) && shouldDriverBeVisibleToPassengers(d)
   );
 
   const ranked: RankedDriverMatch[] = approvedActive.map((driver) => {

@@ -54,14 +54,18 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await loadPlatformAnalyticsDataset({ canReadUsers });
+      const data = await loadPlatformAnalyticsDataset({
+        canReadUsers,
+        viewerRole: currentUser.role,
+        viewerUid: currentUser.uid,
+      });
       setDataset(data);
     } catch (err) {
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تحميل بيانات التحليلات الإدارية.'));
     } finally {
       setLoading(false);
     }
-  }, [canReadUsers]);
+  }, [canReadUsers, currentUser.role, currentUser.uid]);
 
   useEffect(() => {
     void loadData();
@@ -404,6 +408,15 @@ export const AdminAnalyticsView: React.FC<AdminAnalyticsViewProps> = ({
         <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {dataset?.warnings && dataset.warnings.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2 print:hidden">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            تعذر تحميل بعض السجلات الثانوية ({dataset.warnings.map((w) => w.collection).join('، ')})، وتستمر بقية البيانات بالعرض بشكل طبيعي.
+          </span>
         </div>
       )}
 

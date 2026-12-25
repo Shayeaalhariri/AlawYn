@@ -1,42 +1,94 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bus,
+  CalendarClock,
   Camera,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
+  CreditCard,
+  Download,
   Eye,
+  EyeOff,
   FileBadge2,
+  Link2,
   Loader2,
   MapPin,
+  MessageCircle,
   Plus,
+  RefreshCw,
   ScanText,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
-import { formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { useMediaPolicy } from '../contexts/MediaPolicyContext';
+import { auth, formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { getPendingOperations } from '../lib/offlineDb';
 import { DEFAULT_ADEN_AREAS_CATALOG } from '../services/areaLocationService';
 import {
   adminSaveDriver,
   compressImageFileToDataUrl,
   createSampleIdCardDataUrl,
   deleteDriverRecord,
+  diagnoseDriverAttribution,
   extractIdCardViaOcr,
   fetchDriverDocument,
   fetchDrivers,
+  filterDriversForSupervisor,
+  formatDriverAddedDateAr,
+  getDriverAttributionLabel,
+  groupDriversBySupervisor,
+  isSelfRegisteredDriver,
+  linkDriversBulkToSupervisor,
+  linkDriverToSupervisor,
   reviewDriverApplication,
 } from '../services/driverService';
-import { fetchAllUsers } from '../services/userService';
+import {
+  deleteImageFromStorage,
+  fetchAuthenticatedMediaUrl,
+  resolveActiveStorageKind,
+  triggerProtectedMediaDownload,
+  uploadImageToActiveStorage,
+} from '../services/mediaStorage';
+import {
+  blobToDataUrl,
+  type R2UploadProgressState,
+} from '../services/r2MediaService';
+import {
+  buildDriverReminderWhatsAppUrl,
+  canManageDriverSubscription,
+  computeEffectiveSubscription,
+  convertDriverToOfficialSubscription,
+  CURRENCY_OPTIONS,
+  formatSubscriptionCurrencyAr,
+  formatSubscriptionDateAr,
+  recordSubscriptionReminderSent,
+  renewDriverSubscription,
+  setDriverSubscriptionVisibility,
+  SUBSCRIPTION_DEFAULT_CURRENCY,
+  SUBSCRIPTION_DEFAULT_CYCLE_DAYS,
+  SUBSCRIPTION_DEFAULT_REMINDER_DAYS,
+  SUBSCRIPTION_DEFAULT_TRIAL_DAYS,
+} from '../services/subscriptionService';
+import { fetchAllUsers, fetchModerators } from '../services/userService';
 import {
   type AdenArea,
   DRIVER_APPROVAL_LABELS,
   DRIVER_AVAILABILITY_LABELS,
   DRIVER_DOC_TYPE_LABELS,
+  DRIVER_SUBSCRIPTION_LABELS,
+  MEDIA_DOWNLOAD_DISABLED_MSG_AR,
+  MEDIA_UPLOAD_DISABLED_MSG_AR,
   type DriverApprovalStatus,
   type DriverDocumentRecord,
   type DriverDocumentType,
@@ -46,6 +98,7 @@ import {
   VEHICLE_TYPE_LABELS,
   type VehicleType,
 } from '../types';
+import { SecureMediaImage } from './SecureMediaImage';
 
 interface AdminDriverManagementProps {
   currentUser: UserProfile;
@@ -60,11 +113,13 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
   areas,
   isOnline,
 }) => {
+  const isSuperAdmin = currentUser.role === 'super_admin';
+  const isSupervisor = currentUser.role === 'moderator';
+  const effectiveCurrentUid = (auth.currentUser?.uid || currentUser.uid || '').trim();
+
   const perms = moderatorRecord?.permissions ?? [];
-  const canApprove =
-    currentUser.role === 'super_admin' || perms.includes('approve_drivers');
-  const canManage =
-    currentUser.role === 'super_admin' || perms.includes('manage_drivers');
+  const canApprove = isSuperAdmin || perms.includes('approve_drivers');
+  const canManage = isSuperAdmin || perms.includes('manage_drivers');
 
   const effectiveAreas = useMemo(() => {
     const active = areas.filter((a) => a.isActive);
@@ -76,12 +131,44 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
     }));
   }, [areas]);
 
+  const { policy: mediaPolicy } = useMediaPolicy();
+  const [downloadingPhotoKey, setDownloadingPhotoKey] = useState<string | null>(null);
   const [drivers, setDrivers] = useState<DriverRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pendingDriverSyncCount, setPendingDriverSyncCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<'list' | 'supervisors'>('list');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [filterStatus, setFilterStatus] = useState<'all' | DriverApprovalStatus>('all');
+  const [filterSubscription, setFilterSubscription] = useState<
+    'all' | 'trial' | 'active' | 'reminder_due' | 'expired_or_suspended'
+  >('all');
+  const [filterSupervisorKey, setFilterSupervisorKey] = useState<string>('all');
+  const [expandedSupervisorKeys, setExpandedSupervisorKeys] = useState<Record<string, boolean>>({});
+  const [referralCopied, setReferralCopied] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Admin-only Safe Supervisor Linking Modal State (single or bulk)
+  const [linkTargetDrivers, setLinkTargetDrivers] = useState<DriverRecord[]>([]);
+  const [linkSupervisorUid, setLinkSupervisorUid] = useState('');
+  const [linkCustomUid, setLinkCustomUid] = useState('');
+  const [linkSaving, setLinkSaving] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  // Subscription Management Modal State
+  const [subActionDriver, setSubActionDriver] = useState<DriverRecord | null>(null);
+  const [subActionMode, setSubActionMode] = useState<'activate' | 'renew' | 'suspend' | null>(null);
+  const [subFeeAmount, setSubFeeAmount] = useState<string>('5000');
+  const [subCurrency, setSubCurrency] = useState<string>(SUBSCRIPTION_DEFAULT_CURRENCY);
+  const [subCycleDays, setSubCycleDays] = useState<string>(String(SUBSCRIPTION_DEFAULT_CYCLE_DAYS));
+  const [subReminderDays, setSubReminderDays] = useState<string>(
+    String(SUBSCRIPTION_DEFAULT_REMINDER_DAYS)
+  );
+  const [subRecordPayment, setSubRecordPayment] = useState(true);
+  const [subNote, setSubNote] = useState('');
+  const [subSaving, setSubSaving] = useState(false);
+  const [subError, setSubError] = useState<string | null>(null);
 
   // Inspect / Review Modal State
   const [inspectedDriver, setInspectedDriver] = useState<DriverRecord | null>(null);
@@ -95,6 +182,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
   const [editingDriver, setEditingDriver] = useState<DriverRecord | null>(null);
   const [editingDoc, setEditingDoc] = useState<DriverDocumentRecord | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [moderatorsList, setModeratorsList] = useState<ModeratorRecord[]>([]);
   const [linkedUserUid, setLinkedUserUid] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [modalOcrNotes, setModalOcrNotes] = useState<string | null>(null);
@@ -119,58 +207,568 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
   const [formExpiryDate, setFormExpiryDate] = useState('');
   const [formLicenseNumber, setFormLicenseNumber] = useState('');
   const [formIdImage, setFormIdImage] = useState('');
+  const [formIdImageKey, setFormIdImageKey] = useState('');
+  const [formIdOcrPreviewDataUrl, setFormIdOcrPreviewDataUrl] = useState('');
   const [formVehicleImage, setFormVehicleImage] = useState('');
+  const [formVehicleImageKey, setFormVehicleImageKey] = useState('');
   const [formOcrJson, setFormOcrJson] = useState('');
   const [formOcrConfidence, setFormOcrConfidence] = useState<'high' | 'medium' | 'low' | 'manual'>('manual');
   const [formApprovalStatus, setFormApprovalStatus] = useState<DriverApprovalStatus>('approved');
+  const [formTrialDays, setFormTrialDays] = useState<string>(String(SUBSCRIPTION_DEFAULT_TRIAL_DAYS));
   const [formNote, setFormNote] = useState('');
   const [savingDriver, setSavingDriver] = useState(false);
   const [runningOcr, setRunningOcr] = useState(false);
+  const [idUploadStatus, setIdUploadStatus] = useState<R2UploadProgressState | null>(null);
+  const [vehicleUploadStatus, setVehicleUploadStatus] = useState<R2UploadProgressState | null>(null);
+  const adminIdFileInputId = useId();
+  const adminIdCameraInputId = useId();
+  const adminVehicleFileInputId = useId();
   const adminIdFileInputRef = useRef<HTMLInputElement>(null);
+  const adminIdCameraInputRef = useRef<HTMLInputElement>(null);
   const adminVehicleFileInputRef = useRef<HTMLInputElement>(null);
+  const lastIdFileRef = useRef<File | null>(null);
+  const lastVehicleFileRef = useRef<File | null>(null);
+  const removedR2KeysRef = useRef<Set<string>>(new Set());
+
+  const lastLoadedUidRef = useRef<string>('');
 
   const loadDrivers = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
+    if (lastLoadedUidRef.current && lastLoadedUidRef.current !== effectiveCurrentUid) {
+      setDrivers([]);
+    }
+    lastLoadedUidRef.current = effectiveCurrentUid;
     try {
-      const list = await fetchDrivers(true);
-      setDrivers(list);
+      const list = await fetchDrivers(true, {
+        role: currentUser.role,
+        currentUid: effectiveCurrentUid,
+      });
+      const afterUiScope = isSupervisor
+        ? filterDriversForSupervisor(list, effectiveCurrentUid)
+        : list;
+      setDrivers(afterUiScope);
     } catch (err) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[AdminDriverManagement.loadDrivers] failed', {
+        fn: 'loadDrivers',
+        collection: 'drivers',
+        currentUserUid: currentUser.uid,
+        effectiveCurrentUid,
+        currentUserRole: currentUser.role,
+        code,
+        message,
+      });
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تحميل قائمة السائقين.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUser.role, currentUser.uid, effectiveCurrentUid, isSupervisor]);
 
   useEffect(() => {
     loadDrivers();
   }, [loadDrivers]);
 
+  useEffect(() => {
+    const refreshPendingQueue = async () => {
+      try {
+        const ops = await getPendingOperations();
+        const relevant = ops.filter((op) => {
+          const isDriverOp =
+            op.type === 'update_driver_availability' ||
+            op.type === 'sync_driver_location' ||
+            String(op.titleAr || '').includes('سائق');
+          if (!isDriverOp) return false;
+          if (isSuperAdmin) return true;
+          return op.uid === effectiveCurrentUid || op.uid === currentUser.uid;
+        });
+        setPendingDriverSyncCount(relevant.length);
+      } catch {
+        setPendingDriverSyncCount(0);
+      }
+    };
+    void refreshPendingQueue();
+    const onQueueChange = () => {
+      void refreshPendingQueue();
+    };
+    window.addEventListener('alawayn:queue-changed', onQueueChange);
+    window.addEventListener('alawayn:sync-completed', onQueueChange);
+    return () => {
+      window.removeEventListener('alawayn:queue-changed', onQueueChange);
+      window.removeEventListener('alawayn:sync-completed', onQueueChange);
+    };
+  }, [isSuperAdmin, effectiveCurrentUid, currentUser.uid]);
+
+  useEffect(() => {
+    if (isSuperAdmin && navigator.onLine && usersList.length === 0) {
+      fetchAllUsers()
+        .then(setUsersList)
+        .catch((err) => {
+          console.warn('[AdminDriverManagement] fetchAllUsers failed (non-blocking)', {
+            fn: 'fetchAllUsers',
+            collection: 'users',
+            code: (err as { code?: string })?.code || 'unknown',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }
+    if (isSuperAdmin && navigator.onLine && moderatorsList.length === 0) {
+      fetchModerators()
+        .then(setModeratorsList)
+        .catch((err) => {
+          console.warn('[AdminDriverManagement] fetchModerators failed (non-blocking)', {
+            fn: 'fetchModerators',
+            collection: 'moderators',
+            code: (err as { code?: string })?.code || 'unknown',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }
+  }, [isSuperAdmin, usersList.length, moderatorsList.length]);
+
+  const userNamesByUid = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const u of usersList) {
+      if (u.uid && u.fullName) map[u.uid] = u.fullName;
+    }
+    for (const m of moderatorsList) {
+      if (m.uid && m.fullName && !map[m.uid]) map[m.uid] = m.fullName;
+    }
+    if (effectiveCurrentUid && currentUser.fullName) {
+      map[effectiveCurrentUid] = currentUser.fullName;
+    }
+    if (currentUser.uid && currentUser.fullName) {
+      map[currentUser.uid] = currentUser.fullName;
+    }
+    return map;
+  }, [usersList, moderatorsList, effectiveCurrentUid, currentUser.uid, currentUser.fullName]);
+
+  const userPhonesByUid = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const u of usersList) {
+      if (u.uid && u.phone) map[u.uid] = u.phone;
+    }
+    for (const m of moderatorsList) {
+      if (m.uid && m.phone && !map[m.uid]) map[m.uid] = m.phone;
+    }
+    if (effectiveCurrentUid && currentUser.phone) {
+      map[effectiveCurrentUid] = currentUser.phone;
+    }
+    if (currentUser.uid && currentUser.phone) {
+      map[currentUser.uid] = currentUser.phone;
+    }
+    return map;
+  }, [usersList, moderatorsList, effectiveCurrentUid, currentUser.uid, currentUser.phone]);
+
+  const supervisorCandidates = useMemo(() => {
+    const map = new Map<
+      string,
+      { uid: string; fullName: string; phone: string; role: 'supervisor' | 'admin' }
+    >();
+    for (const m of moderatorsList) {
+      if (!m.uid) continue;
+      map.set(m.uid, {
+        uid: m.uid,
+        fullName: m.fullName || userNamesByUid[m.uid] || m.uid,
+        phone: m.phone || userPhonesByUid[m.uid] || '',
+        role: 'supervisor',
+      });
+    }
+    for (const u of usersList) {
+      if (!u.uid) continue;
+      if (u.role === 'moderator' || u.role === 'super_admin') {
+        const existing = map.get(u.uid);
+        map.set(u.uid, {
+          uid: u.uid,
+          fullName: u.fullName || existing?.fullName || u.uid,
+          phone: u.phone || existing?.phone || '',
+          role: u.role === 'super_admin' ? 'admin' : 'supervisor',
+        });
+      }
+    }
+    if (effectiveCurrentUid && !map.has(effectiveCurrentUid)) {
+      map.set(effectiveCurrentUid, {
+        uid: effectiveCurrentUid,
+        fullName: currentUser.fullName || 'المسؤول الأعلى',
+        phone: currentUser.phone || '',
+        role: 'admin',
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
+  }, [moderatorsList, usersList, userNamesByUid, userPhonesByUid, effectiveCurrentUid, currentUser.fullName, currentUser.phone]);
+
+  const validModeratorUids = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of moderatorsList) {
+      if (m.uid) set.add(String(m.uid).trim());
+    }
+    for (const u of usersList) {
+      if (u.uid && u.role === 'moderator') {
+        set.add(String(u.uid).trim());
+      }
+    }
+    return set;
+  }, [moderatorsList, usersList]);
+
+  const attributionDiagnostics = useMemo(
+    () => diagnoseDriverAttribution(drivers, validModeratorUids),
+    [drivers, validModeratorUids]
+  );
+
+  const supervisorGroups = useMemo(() => {
+    return groupDriversBySupervisor(drivers, userNamesByUid);
+  }, [drivers, userNamesByUid]);
+
+  useEffect(() => {
+    if (isSuperAdmin && supervisorGroups.length > 0) {
+      setExpandedSupervisorKeys((prev) => {
+        if (Object.keys(prev).length > 0) return prev;
+        return { [supervisorGroups[0].key]: true };
+      });
+    }
+  }, [isSuperAdmin, supervisorGroups]);
+
+  const referralUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return `${window.location.origin}/?ref=${encodeURIComponent(effectiveCurrentUid)}`;
+  }, [effectiveCurrentUid]);
+
+  const handleCopyReferralLink = async () => {
+    if (!referralUrl) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(referralUrl);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = referralUrl;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setReferralCopied(true);
+      setFeedback('تم نسخ رابط الدعوة الخاص بك بنجاح. شاركه مع السائقين لربط طلباتهم تلقائياً بحسابك.');
+      window.setTimeout(() => setReferralCopied(false), 2600);
+    } catch {
+      setErrorMsg('تعذر نسخ الرابط تلقائياً. يرجى تحديده ونسخه يدوياً.');
+    }
+  };
+
+  const toggleSupervisorExpand = (key: string) => {
+    setExpandedSupervisorKeys((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const scopedDrivers = useMemo(() => {
+    return isSupervisor ? filterDriversForSupervisor(drivers, effectiveCurrentUid) : drivers;
+  }, [drivers, isSupervisor, effectiveCurrentUid]);
+
   const counts = useMemo(() => {
     return {
-      total: drivers.length,
-      pending: drivers.filter((d) => d.approvalStatus === 'pending_review').length,
-      approved: drivers.filter((d) => d.approvalStatus === 'approved').length,
-      needsWork: drivers.filter(
+      total: scopedDrivers.length,
+      pending: scopedDrivers.filter((d) => d.approvalStatus === 'pending_review').length,
+      approved: scopedDrivers.filter((d) => d.approvalStatus === 'approved').length,
+      needsWork: scopedDrivers.filter(
         (d) => d.approvalStatus === 'needs_completion' || d.approvalStatus === 'rejected'
       ).length,
     };
-  }, [drivers]);
+  }, [scopedDrivers]);
+
+  const matchesSubscriptionFilter = useCallback(
+    (d: DriverRecord) => {
+      if (filterSubscription === 'all') return true;
+      const eff = computeEffectiveSubscription(d);
+      if (filterSubscription === 'trial') return eff.status === 'trial';
+      if (filterSubscription === 'active') return eff.status === 'active';
+      if (filterSubscription === 'reminder_due') return eff.status === 'reminder_due';
+      if (filterSubscription === 'expired_or_suspended') {
+        return eff.status === 'expired' || eff.status === 'suspended';
+      }
+      return true;
+    },
+    [filterSubscription]
+  );
 
   const filteredDrivers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return drivers.filter((d) => {
+    return scopedDrivers.filter((d) => {
       if (filterStatus !== 'all' && d.approvalStatus !== filterStatus) return false;
+      if (!matchesSubscriptionFilter(d)) return false;
+      if (isSuperAdmin && filterSupervisorKey !== 'all') {
+        const addedUid = String(d.addedByUid || '').trim();
+        if (filterSupervisorKey === 'unlinked') {
+          const isUnmatchedSupervisor =
+            Boolean(addedUid) &&
+            !isSelfRegisteredDriver(d) &&
+            validModeratorUids.size > 0 &&
+            !validModeratorUids.has(addedUid);
+          if (addedUid && !isSelfRegisteredDriver(d) && !isUnmatchedSupervisor) {
+            return false;
+          }
+        }
+        if (filterSupervisorKey === 'legacy' && addedUid) return false;
+        if (filterSupervisorKey === 'self' && !isSelfRegisteredDriver(d)) return false;
+        if (
+          filterSupervisorKey !== 'unlinked' &&
+          filterSupervisorKey !== 'legacy' &&
+          filterSupervisorKey !== 'self' &&
+          (addedUid !== filterSupervisorKey || isSelfRegisteredDriver(d))
+        ) {
+          return false;
+        }
+      }
       if (!q) return true;
+      const addedByLabel = getDriverAttributionLabel(d, userNamesByUid).toLowerCase();
       return (
         d.fullName.toLowerCase().includes(q) ||
         d.phone.toLowerCase().includes(q) ||
         d.plateNumber.toLowerCase().includes(q) ||
         d.driverCode.toLowerCase().includes(q) ||
-        d.areaName.toLowerCase().includes(q)
+        d.areaName.toLowerCase().includes(q) ||
+        addedByLabel.includes(q)
       );
     });
-  }, [drivers, filterStatus, searchQuery]);
+  }, [
+    scopedDrivers,
+    filterStatus,
+    matchesSubscriptionFilter,
+    isSuperAdmin,
+    filterSupervisorKey,
+    validModeratorUids,
+    searchQuery,
+    userNamesByUid,
+  ]);
+
+  const filteredSupervisorGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q && filterStatus === 'all' && filterSubscription === 'all') return supervisorGroups;
+    return supervisorGroups
+      .map((group) => {
+        const matchedDrivers = group.drivers.filter((d) => {
+          if (filterStatus !== 'all' && d.approvalStatus !== filterStatus) return false;
+          if (!matchesSubscriptionFilter(d)) return false;
+          if (!q) return true;
+          return (
+            group.name.toLowerCase().includes(q) ||
+            d.fullName.toLowerCase().includes(q) ||
+            d.phone.toLowerCase().includes(q) ||
+            d.plateNumber.toLowerCase().includes(q) ||
+            d.driverCode.toLowerCase().includes(q) ||
+            d.areaName.toLowerCase().includes(q)
+          );
+        });
+        return {
+          ...group,
+          drivers: matchedDrivers,
+          totalCount: matchedDrivers.length,
+          approvedCount: matchedDrivers.filter((d) => d.approvalStatus === 'approved').length,
+          pendingCount: matchedDrivers.filter((d) => d.approvalStatus === 'pending_review').length,
+          needsWorkCount: matchedDrivers.filter(
+            (d) => d.approvalStatus === 'needs_completion' || d.approvalStatus === 'rejected'
+          ).length,
+        };
+      })
+      .filter((g) => g.totalCount > 0);
+  }, [supervisorGroups, filterStatus, matchesSubscriptionFilter, searchQuery]);
+
+  const openSubscriptionModal = (
+    driver: DriverRecord,
+    mode: 'activate' | 'renew' | 'suspend'
+  ) => {
+    const eff = computeEffectiveSubscription(driver);
+    setSubActionDriver(driver);
+    setSubActionMode(mode);
+    setSubFeeAmount(
+      eff.monthlyFeeAmount > 0 ? String(eff.monthlyFeeAmount) : '5000'
+    );
+    setSubCurrency(eff.currency || SUBSCRIPTION_DEFAULT_CURRENCY);
+    setSubCycleDays(String(eff.billingCycleDays || SUBSCRIPTION_DEFAULT_CYCLE_DAYS));
+    setSubReminderDays(String(eff.reminderDaysBefore ?? SUBSCRIPTION_DEFAULT_REMINDER_DAYS));
+    setSubRecordPayment(mode === 'renew' ? true : false);
+    setSubNote(
+      mode === 'suspend'
+        ? driver.suspensionReason || 'إيقاف مؤقت بانتظار تجديد الاشتراك'
+        : ''
+    );
+    setSubError(null);
+  };
+
+  const closeSubscriptionModal = () => {
+    setSubActionDriver(null);
+    setSubActionMode(null);
+    setSubError(null);
+  };
+
+  const handleSubmitSubscriptionModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subActionDriver || !subActionMode || !isOnline) return;
+    setSubSaving(true);
+    setSubError(null);
+    setErrorMsg(null);
+    try {
+      let updated: DriverRecord;
+      if (subActionMode === 'activate') {
+        const res = await convertDriverToOfficialSubscription(currentUser, subActionDriver, {
+          monthlyFeeAmount: Number(subFeeAmount),
+          currency: subCurrency,
+          billingCycleDays: Number(subCycleDays) || SUBSCRIPTION_DEFAULT_CYCLE_DAYS,
+          reminderDaysBefore: Number(subReminderDays),
+          recordInitialPayment: subRecordPayment,
+          note: subNote,
+        });
+        updated = res.driver;
+        setFeedback(`تم تحويل اشتراك السائق (${updated.fullName}) إلى رسمي نشط بنجاح.`);
+      } else if (subActionMode === 'renew') {
+        const res = await renewDriverSubscription(currentUser, subActionDriver, {
+          amount: Number(subFeeAmount),
+          currency: subCurrency,
+          billingCycleDays: Number(subCycleDays) || SUBSCRIPTION_DEFAULT_CYCLE_DAYS,
+          note: subNote,
+        });
+        updated = res.driver;
+        setFeedback(`تم تأكيد السداد وتجديد اشتراك (${updated.fullName}) وإعادة ظهوره على الخريطة.`);
+      } else {
+        updated = await setDriverSubscriptionVisibility(currentUser, subActionDriver, {
+          visible: false,
+          reason: subNote,
+        });
+        setFeedback(`تم إيقاف ظهور الباص (${updated.fullName}) على الخريطة دون حذف بياناته.`);
+      }
+      setDrivers((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      if (inspectedDriver?.id === updated.id) setInspectedDriver(updated);
+      closeSubscriptionModal();
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : 'تعذر تحديث بيانات الاشتراك.');
+    } finally {
+      setSubSaving(false);
+    }
+  };
+
+  const handleReactivateVisibility = async (driver: DriverRecord) => {
+    if (!isOnline) return;
+    setReviewing(true);
+    setErrorMsg(null);
+    try {
+      const updated = await setDriverSubscriptionVisibility(currentUser, driver, {
+        visible: true,
+      });
+      setDrivers((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      if (inspectedDriver?.id === updated.id) setInspectedDriver(updated);
+      setFeedback(`تمت إعادة تفعيل ظهور الباص (${updated.fullName}) للركاب على الخريطة.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إعادة تفعيل الظهور.');
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const handleReminderWhatsAppClick = async (driver: DriverRecord) => {
+    const updated = await recordSubscriptionReminderSent(currentUser, driver);
+    setDrivers((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    if (inspectedDriver?.id === updated.id) setInspectedDriver(updated);
+  };
+
+  const renderSubscriptionBadge = (drv: DriverRecord) => {
+    const eff = computeEffectiveSubscription(drv);
+    const tone =
+      eff.isExpired || eff.isSuspended
+        ? 'text-rose-700 dark:text-rose-400'
+        : eff.isReminderDue
+        ? 'text-amber-700 dark:text-amber-300'
+        : eff.isTrial
+        ? 'text-teal-700 dark:text-teal-400'
+        : 'text-emerald-700 dark:text-emerald-400';
+    return (
+      <div className="space-y-0.5">
+        <div className={`text-[11px] font-bold flex items-center gap-1 ${tone}`}>
+          {eff.isVisibleOnMap ? (
+            <Eye className="h-3 w-3 shrink-0" />
+          ) : (
+            <EyeOff className="h-3 w-3 shrink-0" />
+          )}
+          <span>
+            {eff.isLegacyUnlimited ? 'نشط (سابق)' : DRIVER_SUBSCRIPTION_LABELS[eff.status]}
+          </span>
+        </div>
+        {eff.dueAtIso && (
+          <div className="text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+            {eff.daysRemaining !== null && eff.daysRemaining > 0
+              ? `متبقٍ ${eff.daysRemaining} يوم`
+              : formatSubscriptionDateAr(eff.dueAtIso)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const openLinkSupervisorModal = (target: DriverRecord | DriverRecord[]) => {
+    if (!isSuperAdmin) return;
+    const targets = Array.isArray(target) ? target : [target];
+    if (targets.length === 0) return;
+    setLinkTargetDrivers(targets);
+    const first = targets[0];
+    const defaultSupervisor =
+      targets.length === 1 && first.addedByUid && !isSelfRegisteredDriver(first)
+        ? first.addedByUid
+        : supervisorCandidates.find((c) => c.role === 'supervisor')?.uid ||
+          supervisorCandidates[0]?.uid ||
+          '';
+    setLinkSupervisorUid(defaultSupervisor);
+    setLinkCustomUid('');
+    setLinkError(null);
+  };
+
+  const handleConfirmLinkSupervisor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || linkTargetDrivers.length === 0) return;
+    const targetUid = linkCustomUid.trim() || linkSupervisorUid.trim();
+    if (!targetUid) {
+      setLinkError('يرجى اختيار مشرف من القائمة أو إدخال معرّف المشرف (UID).');
+      return;
+    }
+    const chosen = supervisorCandidates.find((c) => c.uid === targetUid) || {
+      uid: targetUid,
+      fullName: userNamesByUid[targetUid] || undefined,
+      phone: userPhonesByUid[targetUid] || undefined,
+      role: 'supervisor' as const,
+    };
+    setLinkSaving(true);
+    setLinkError(null);
+    setErrorMsg(null);
+    try {
+      const updatedList =
+        linkTargetDrivers.length === 1
+          ? [await linkDriverToSupervisor(currentUser, linkTargetDrivers[0], chosen)]
+          : await linkDriversBulkToSupervisor(currentUser, linkTargetDrivers, chosen);
+
+      const updatedById = new Map(updatedList.map((u) => [u.id, u]));
+      setDrivers((prev) => prev.map((d) => updatedById.get(d.id) || d));
+      if (inspectedDriver && updatedById.has(inspectedDriver.id)) {
+        setInspectedDriver(updatedById.get(inspectedDriver.id)!);
+      }
+      const supLabel =
+        updatedList[0]?.addedByName || chosen.fullName || targetUid;
+      setFeedback(
+        updatedList.length === 1
+          ? `تم ربط السائق (${updatedList[0].fullName}) بالمشرف (${supLabel}) وتحديث addedByUid وaddedByName وaddedByPhone وتسجيل العملية في سجل التدقيق.`
+          : `تم ربط ${updatedList.length} سائقين بالمشرف (${supLabel}) وتحديث addedByUid وaddedByName وaddedByPhone وتسجيل العمليات في سجل التدقيق.`
+      );
+      setLinkTargetDrivers([]);
+      setLinkCustomUid('');
+    } catch (err) {
+      setLinkError(
+        formatFirestoreErrorMessageAr(err, 'تعذر ربط السائقين بالمشرف المحدد.')
+      );
+    } finally {
+      setLinkSaving(false);
+    }
+  };
 
   const handleOpenInspect = async (driver: DriverRecord) => {
     setInspectedDriver(driver);
@@ -183,7 +781,13 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       try {
         const docRec = await fetchDriverDocument(driver.id);
         setInspectedDoc(docRec);
-      } catch {
+      } catch (err) {
+        console.warn('[AdminDriverManagement] fetchDriverDocument failed (non-blocking)', {
+          fn: 'fetchDriverDocument',
+          collection: `driver_documents/${driver.id}`,
+          code: (err as { code?: string })?.code || 'unknown',
+          message: err instanceof Error ? err.message : String(err),
+        });
         setInspectedDoc(null);
       } finally {
         setLoadingDoc(false);
@@ -240,7 +844,16 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
     const canReadUsers =
       currentUser.role === 'super_admin' || perms.includes('manage_users');
     if (navigator.onLine && canReadUsers && usersList.length === 0) {
-      fetchAllUsers().then(setUsersList).catch(() => {});
+      fetchAllUsers()
+        .then(setUsersList)
+        .catch((err) => {
+          console.warn('[AdminDriverManagement.openCreateModal] fetchAllUsers failed', {
+            fn: 'fetchAllUsers',
+            collection: 'users',
+            code: (err as { code?: string })?.code || 'unknown',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        });
     }
 
     if (driverToEdit) {
@@ -261,7 +874,15 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       setFormApprovalStatus(driverToEdit.approvalStatus);
       setFormNote(driverToEdit.adminReviewNote);
 
-      const docRec = await fetchDriverDocument(driverToEdit.id).catch(() => null);
+      const docRec = await fetchDriverDocument(driverToEdit.id).catch((err) => {
+        console.warn('[AdminDriverManagement.openCreateModal] fetchDriverDocument failed', {
+          fn: 'fetchDriverDocument',
+          collection: `driver_documents/${driverToEdit.id}`,
+          code: (err as { code?: string })?.code || 'unknown',
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      });
       setEditingDoc(docRec);
       setFormIdType(docRec?.idType || 'national_id');
       setFormIdNumber(docRec?.idNumber || '');
@@ -271,7 +892,13 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       setFormExpiryDate(docRec?.expiryDate || '');
       setFormLicenseNumber(docRec?.licenseNumber || '');
       setFormIdImage(docRec?.idCardFrontData || '');
+      setFormIdImageKey(docRec?.idCardFrontKey || '');
+      setFormIdOcrPreviewDataUrl('');
       setFormVehicleImage(docRec?.vehiclePhotoData || '');
+      setFormVehicleImageKey(docRec?.vehiclePhotoKey || '');
+      setIdUploadStatus(null);
+      setVehicleUploadStatus(null);
+      removedR2KeysRef.current.clear();
       setFormOcrJson(docRec?.ocrExtractedJson || '');
       setFormOcrConfidence(docRec?.ocrConfidence || 'manual');
     } else {
@@ -298,7 +925,13 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       setFormExpiryDate('');
       setFormLicenseNumber('');
       setFormIdImage('');
+      setFormIdImageKey('');
+      setFormIdOcrPreviewDataUrl('');
       setFormVehicleImage('');
+      setFormVehicleImageKey('');
+      setIdUploadStatus(null);
+      setVehicleUploadStatus(null);
+      removedR2KeysRef.current.clear();
       setFormOcrJson('');
       setFormOcrConfidence('manual');
       setFormApprovalStatus(canApprove ? 'approved' : 'pending_review');
@@ -321,23 +954,91 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
 
   const handleModalIdFile = async (file: File | undefined) => {
     if (!file) return;
+    lastIdFileRef.current = file;
     setModalError(null);
+    setModalOcrNotes(null);
+    setIdUploadStatus({
+      phase: 'compressing',
+      progress: 8,
+      message: 'جارٍ تجهيز صورة البطاقة…',
+    });
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 1024, 260000);
-      setFormIdImage(dataUrl);
+      const activeKind = await resolveActiveStorageKind();
+      if (activeKind !== 'none') {
+        const ownerId = editingDriver?.id || linkedUserUid || currentUser.uid;
+        const uploaded = await uploadImageToActiveStorage({
+          file,
+          category: 'kyc',
+          ownerId,
+          oldKey: formIdImageKey,
+          uploadContext: 'driver_personal_photo',
+          onStatus: setIdUploadStatus,
+        });
+        if (formIdImageKey && formIdImageKey !== uploaded.key) {
+          removedR2KeysRef.current.add(formIdImageKey);
+        }
+        setFormIdImageKey(uploaded.key);
+        setFormIdImage('');
+        compressImageFileToDataUrl(file, 1024, 260000)
+          .then(setFormIdOcrPreviewDataUrl)
+          .catch(() => setFormIdOcrPreviewDataUrl(''));
+      } else {
+        const dataUrl = await compressImageFileToDataUrl(file, 1024, 260000);
+        if (formIdImageKey) removedR2KeysRef.current.add(formIdImageKey);
+        setFormIdImageKey('');
+        setFormIdOcrPreviewDataUrl('');
+        setFormIdImage(dataUrl);
+        setIdUploadStatus(null);
+        setModalOcrNotes('تم تجهيز الصورة في التخزين الاحتياطي الحالي لعدم تفعيل Backblaze B2 أو Cloudflare R2 بعد.');
+      }
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'تعذر ضغط صورة البطاقة.');
+      const msg = err instanceof Error ? err.message : 'تعذر ضغط صورة البطاقة.';
+      setIdUploadStatus({ phase: 'error', progress: 0, message: msg });
+      setModalError(msg);
     }
   };
 
   const handleModalVehicleFile = async (file: File | undefined) => {
     if (!file) return;
+    if (!mediaPolicy.allowUpload) {
+      setVehicleUploadStatus({
+        phase: 'error',
+        progress: 0,
+        message: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      setModalError(MEDIA_UPLOAD_DISABLED_MSG_AR);
+      return;
+    }
+    lastVehicleFileRef.current = file;
     setModalError(null);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 960, 220000);
-      setFormVehicleImage(dataUrl);
+      const activeKind = await resolveActiveStorageKind();
+      if (activeKind !== 'none') {
+        const ownerId = editingDriver?.id || linkedUserUid || currentUser.uid;
+        const uploaded = await uploadImageToActiveStorage({
+          file,
+          category: 'vehicle',
+          ownerId,
+          oldKey: formVehicleImageKey,
+          uploadContext: 'vehicle_photo',
+          onStatus: setVehicleUploadStatus,
+        });
+        if (formVehicleImageKey && formVehicleImageKey !== uploaded.key) {
+          removedR2KeysRef.current.add(formVehicleImageKey);
+        }
+        setFormVehicleImageKey(uploaded.key);
+        setFormVehicleImage('');
+      } else {
+        const dataUrl = await compressImageFileToDataUrl(file, 960, 220000);
+        if (formVehicleImageKey) removedR2KeysRef.current.add(formVehicleImageKey);
+        setFormVehicleImageKey('');
+        setFormVehicleImage(dataUrl);
+        setVehicleUploadStatus(null);
+      }
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'تعذر ضغط صورة المركبة.');
+      const msg = err instanceof Error ? err.message : 'تعذر ضغط صورة المركبة.';
+      setVehicleUploadStatus({ phase: 'error', progress: 0, message: msg });
+      setModalError(msg);
     }
   };
 
@@ -357,12 +1058,21 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
   };
 
   const handleModalOcr = async () => {
-    if (!formIdImage) return;
+    if (!formIdImage && !formIdImageKey && !formIdOcrPreviewDataUrl) return;
     setRunningOcr(true);
     setModalError(null);
     setModalOcrNotes(null);
     try {
-      const res = await extractIdCardViaOcr(formIdImage, currentUser);
+      let ocrSource = formIdOcrPreviewDataUrl || formIdImage;
+      if (!ocrSource && formIdImageKey) {
+        const objUrl = await fetchAuthenticatedMediaUrl(formIdImageKey);
+        const blob = await fetch(objUrl).then((r) => r.blob());
+        ocrSource = await blobToDataUrl(blob);
+      }
+      if (!ocrSource) {
+        throw new Error('تعذر قراءة صورة البطاقة.');
+      }
+      const res = await extractIdCardViaOcr(ocrSource, currentUser);
       if (res.fullName) {
         setFormFullNameOnId(res.fullName);
         if (!formFullName.trim()) setFormFullName(res.fullName);
@@ -390,7 +1100,12 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
       setModalError('يتطلب حفظ بيانات السائق اتصالاً بالإنترنت.');
       return;
     }
-    if (!formIdImage && !editingDoc?.idCardFrontData) {
+    if (
+      !formIdImage &&
+      !formIdImageKey &&
+      !editingDoc?.idCardFrontData &&
+      !editingDoc?.idCardFrontKey
+    ) {
       setModalError('يرجى إرفاق صورة البطاقة الشخصية للسائق قبل الحفظ.');
       return;
     }
@@ -426,13 +1141,24 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
           expiryDate: formExpiryDate,
           licenseNumber: formLicenseNumber,
           idCardFrontData: formIdImage,
+          idCardFrontKey: formIdImageKey,
           vehiclePhotoData: formVehicleImage,
+          vehiclePhotoKey: formVehicleImageKey,
           ocrExtractedJson: formOcrJson,
           ocrConfidence: formOcrConfidence,
         },
         approvalStatus: formApprovalStatus,
         adminReviewNote: formNote,
         isActive: formApprovalStatus === 'approved',
+        trialDays: editingDriver ? undefined : Math.max(1, Math.min(90, Number(formTrialDays) || SUBSCRIPTION_DEFAULT_TRIAL_DAYS)),
+      });
+
+      const toDelete = Array.from(removedR2KeysRef.current).filter(
+        (k) => k !== res.docRecord.idCardFrontKey && k !== res.docRecord.vehiclePhotoKey
+      );
+      removedR2KeysRef.current.clear();
+      toDelete.forEach((k) => {
+        void deleteImageFromStorage(k);
       });
 
       setDrivers((prev) => {
@@ -454,6 +1180,26 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
     }
   };
 
+  const renderApprovalStatusText = (drv: DriverRecord) => (
+    <span
+      className={`text-[11px] font-bold shrink-0 ${
+        drv.approvalStatus === 'approved'
+          ? drv.isActive
+            ? 'text-emerald-700 dark:text-emerald-400'
+            : 'text-slate-500 dark:text-slate-400'
+          : drv.approvalStatus === 'rejected'
+          ? 'text-rose-700 dark:text-rose-400'
+          : 'text-amber-700 dark:text-amber-300'
+      }`}
+    >
+      {drv.approvalStatus === 'approved'
+        ? drv.isActive
+          ? 'معتمد ونشط'
+          : 'معتمد (موقوف)'
+        : DRIVER_APPROVAL_LABELS[drv.approvalStatus]}
+    </span>
+  );
+
   return (
     <div className="space-y-5">
       {/* Header & KPI Cards */}
@@ -461,28 +1207,76 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              إدارة واعتماد السائقين والمركبات
+              {isSupervisor ? 'السائقون الذين أضفتهم' : 'إدارة واعتماد السائقين والمركبات'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              مراجعة طلبات الانضمام، فحص البطاقات الشخصية ونتائج OCR، إضافة سائقين مباشرة، ومنح أكواد العمل.
+              {isSupervisor
+                ? 'تعرض هذه القائمة أصحاب الباصات والسائقين المرتبطين بحسابك أو المسجّلين عبر رابط الدعوة الخاص بك فقط.'
+                : 'مراجعة طلبات الانضمام، تتبّع إضافات المشرفين بشكل هرمي، فحص البطاقات الشخصية ونتائج OCR، ومنح أكواد العمل.'}
             </p>
           </div>
-          {canManage && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!isOnline}
-              onClick={() => openCreateModal()}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              onClick={loadDrivers}
+              disabled={loading}
+              aria-label="تحديث القائمة"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap transition-colors"
             >
-              <Plus className="h-4 w-4" />
-              <span>إضافة سائق جديد مباشرة</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>تحديث</span>
             </button>
-          )}
+            {canManage && (
+              <button
+                type="button"
+                disabled={!isOnline}
+                onClick={() => openCreateModal()}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span>إضافة سائق جديد مباشرة</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Supervisor & Admin Referral Link Card */}
+        <div className="rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/20 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex items-start gap-2.5">
+            <div className="h-9 w-9 rounded-xl bg-teal-700/10 dark:bg-teal-500/20 text-teal-800 dark:text-teal-300 flex items-center justify-center shrink-0">
+              <Link2 className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-teal-950 dark:text-teal-100">
+                رابط الدعوة الخاص بك لإضافة السائقين
+              </div>
+              <div
+                className="mt-0.5 text-[11px] font-mono-tabular text-teal-800 dark:text-teal-300 truncate max-w-full sm:max-w-lg"
+                dir="ltr"
+              >
+                {referralUrl}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyReferralLink}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-700 px-3.5 py-2 text-xs font-bold text-teal-800 dark:text-teal-200 hover:bg-teal-100/70 dark:hover:bg-teal-900/40 whitespace-nowrap transition-colors"
+          >
+            {referralCopied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{referralCopied ? 'تم نسخ الرابط' : 'نسخ رابط الدعوة'}</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">إجمالي المسجلين</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isSupervisor ? 'إجمالي إضافاتك' : 'إجمالي المسجلين'}
+            </div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
               {counts.total.toLocaleString('en-US')}
             </div>
@@ -500,12 +1294,46 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
             </div>
           </div>
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">استكمال / مرفوض</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isSuperAdmin ? 'عدد المشرفين والمصادر' : 'استكمال / مرفوض'}
+            </div>
             <div className="mt-1 text-xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
-              {counts.needsWork.toLocaleString('en-US')}
+              {isSuperAdmin
+                ? supervisorGroups.length.toLocaleString('en-US')
+                : counts.needsWork.toLocaleString('en-US')}
             </div>
           </div>
         </div>
+
+        {/* Role-aware Tabs */}
+        {isSuperAdmin && (
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setActiveTab('list')}
+              className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors whitespace-nowrap ${
+                activeTab === 'list'
+                  ? 'bg-slate-900 dark:bg-teal-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Bus className="h-4 w-4" />
+              <span>كل السائقين ({scopedDrivers.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('supervisors')}
+              className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors whitespace-nowrap ${
+                activeTab === 'supervisors'
+                  ? 'bg-slate-900 dark:bg-teal-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              <span>المشرفون وإضافاتهم ({supervisorGroups.length})</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {feedback && (
@@ -514,13 +1342,107 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200">
-          {errorMsg}
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+      {pendingDriverSyncCount > 0 && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 shrink-0" />
+            <span>
+              يوجد <strong>{pendingDriverSyncCount}</strong> طلب/تحديث سائق محفوظ محلياً وبانتظار المزامنة مع السحابة.
+            </span>
+          </div>
+          <span className="font-mono-tabular font-extrabold text-[11px] bg-amber-200/70 dark:bg-amber-900/60 px-2 py-0.5 rounded-lg">
+            {pendingDriverSyncCount} قيد المزامنة
+          </span>
+        </div>
+      )}
+      {isSupervisor && (!moderatorRecord || moderatorRecord.status !== 'active') && (
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            تنبيه الصلاحيات: سجل الإشراف الخاص بك في مجموعة المشرفين غير مكتمل أو غير نشط حالياً. يمكنك عرض السائقين المرتبطين برقمك، ويرجى مراجعة المسؤول الأعلى لتفعيل صلاحيات الاعتماد الكاملة.
+          </span>
+        </div>
+      )}
+      {isSuperAdmin && !loading && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 p-3.5 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <span>أداة ربط السائقين بالمشرفين (للمسؤول الأعلى)</span>
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+              <span>
+                بدون <code>addedByUid</code>:{' '}
+                <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                  {attributionDiagnostics.missingAddedByUidCount}
+                </strong>
+              </span>
+              <span>
+                غير مطابق لأي مشرف:{' '}
+                <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                  {attributionDiagnostics.unmatchedSupervisorCount}
+                </strong>
+              </span>
+              <span>
+                تسجيل ذاتي (<code>addedByUid = uid</code>):{' '}
+                <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                  {attributionDiagnostics.selfRegisteredCount}
+                </strong>
+              </span>
+              <span>
+                مرتبط بمشرف دون <code>addedByPhone</code>:{' '}
+                <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                  {attributionDiagnostics.missingAddedByPhoneCount}
+                </strong>
+              </span>
+              <span>
+                بدون <code>subscriptionStatus</code>:{' '}
+                <strong className="font-mono-tabular text-slate-900 dark:text-white">
+                  {attributionDiagnostics.legacyNoSubStatusCount}
+                </strong>
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {attributionDiagnostics.unlinkedDrivers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openLinkSupervisorModal(attributionDiagnostics.unlinkedDrivers)}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>ربط الكل بمشرف ({attributionDiagnostics.unlinkedDrivers.length})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('list');
+                setFilterStatus('all');
+                setFilterSubscription('all');
+                setFilterSupervisorKey((prev) => (prev === 'unlinked' ? 'all' : 'unlinked'));
+              }}
+              className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                filterSupervisorKey === 'unlinked'
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30'
+              }`}
+            >
+              {filterSupervisorKey === 'unlinked'
+                ? 'عرض كل السائقين'
+                : `عرض غير المربوطين بمشرف (${attributionDiagnostics.unlinkedDrivers.length})`}
+            </button>
+          </div>
         </div>
       )}
 
       {/* Filters & Search */}
-      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
+      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -546,113 +1468,505 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               </button>
             ))}
           </div>
+        </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="بحث بالاسم، الكود، الهاتف، اللوحة..."
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 py-2 text-xs text-slate-900 dark:text-white"
-            />
+        {/* Quick Subscription Status Filters */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 ml-1">
+            <CreditCard className="h-3.5 w-3.5" />
+            <span>حالة الاشتراك:</span>
+          </span>
+          {(
+            [
+              ['all', 'الكل'],
+              ['trial', 'تجريبي'],
+              ['active', 'رسمي نشط'],
+              ['reminder_due', 'مستحق خلال 3 أيام'],
+              ['expired_or_suspended', 'منتهي / موقوف'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setFilterSubscription(key)}
+              className={`min-h-[38px] rounded-xl px-3 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                filterSubscription === key
+                  ? key === 'expired_or_suspended'
+                    ? 'bg-rose-700 text-white'
+                    : key === 'reminder_due'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-900 dark:bg-teal-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            {isSuperAdmin && activeTab === 'list' && (
+              <select
+                value={filterSupervisorKey}
+                onChange={(e) => setFilterSupervisorKey(e.target.value)}
+                aria-label="تصفية حسب المشرف"
+                className="min-h-[44px] flex-1 sm:flex-initial rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
+              >
+                <option value="all">كل المشرفين والمصادر</option>
+                {attributionDiagnostics.unlinkedDrivers.length > 0 && (
+                  <option value="unlinked">
+                    سائقون غير مربوطين بمشرف ({attributionDiagnostics.unlinkedDrivers.length})
+                  </option>
+                )}
+                {supervisorGroups.map((g) => (
+                  <option key={g.key} value={g.key}>
+                    {g.name} ({g.totalCount})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="relative flex-1 sm:w-64">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="بحث بالاسم، الكود، الهاتف، اللوحة..."
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            {activeTab === 'list' && (
+              <div className="hidden md:flex items-center rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`min-h-[38px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  جدول
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`min-h-[38px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                    viewMode === 'cards'
+                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  بطاقات
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Drivers List */}
+        {/* Content Body */}
         {loading ? (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>جاري تحميل ملفات السائقين...</span>
           </div>
-        ) : filteredDrivers.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
-            لا توجد طلبات أو سائقون مطابقون للتصفية الحالية.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filteredDrivers.map((drv) => (
-              <div
-                key={drv.id}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 hover:border-teal-700/40 transition-colors"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                          {drv.fullName}
-                        </span>
-                        <span className="font-mono-tabular text-xs font-bold text-teal-800 dark:text-teal-300">
-                          · {drv.driverCode}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular" dir="ltr">
-                        {drv.phone} · {drv.areaName}
-                      </div>
-                    </div>
-
-                    <span
-                      className={`text-[11px] font-bold shrink-0 ${
-                        drv.approvalStatus === 'approved'
-                          ? drv.isActive
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                          : drv.approvalStatus === 'rejected'
-                          ? 'text-rose-700 dark:text-rose-400'
-                          : 'text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      {drv.approvalStatus === 'approved'
-                        ? drv.isActive
-                          ? 'معتمد ونشط'
-                          : 'معتمد (موقوف)'
-                        : DRIVER_APPROVAL_LABELS[drv.approvalStatus]}
-                    </span>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-800 dark:text-slate-200">
-                        {VEHICLE_TYPE_LABELS[drv.vehicleType]} — {drv.vehicleModel}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-400">
-                        {drv.plateNumber} ({drv.seatCapacity} راكب)
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                      خط السير: {drv.routeSummary}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    الحالة: <strong className="text-slate-700 dark:text-slate-200">{DRIVER_AVAILABILITY_LABELS[drv.availabilityStatus]}</strong>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {canManage && (
+        ) : isSuperAdmin && activeTab === 'supervisors' ? (
+          /* Hierarchical Accordion Cards for Super Admin */
+          filteredSupervisorGroups.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+              لا توجد مجموعات مشرفين مطابقة للتصفية الحالية.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredSupervisorGroups.map((group) => {
+                const isExpanded = Boolean(expandedSupervisorKeys[group.key]);
+                const roleLabel =
+                  group.role === 'admin'
+                    ? 'مسؤول النظام'
+                    : group.role === 'supervisor'
+                    ? 'مشرف'
+                    : group.role === 'self'
+                    ? 'رابط التطبيق'
+                    : 'أرشيف سابق';
+                return (
+                  <div
+                    key={group.key}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/40 dark:bg-slate-900/60"
+                  >
+                    <div className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition-colors">
                       <button
                         type="button"
-                        onClick={() => openCreateModal(drv)}
-                        className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
+                        onClick={() => toggleSupervisorExpand(group.key)}
+                        aria-expanded={isExpanded}
+                        className="flex-1 min-w-[240px] flex flex-wrap items-center justify-between gap-3 text-right"
                       >
-                        تعديل
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-10 w-10 rounded-xl bg-teal-700/10 dark:bg-teal-500/20 text-teal-800 dark:text-teal-300 flex items-center justify-center shrink-0">
+                            <Users className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                                {group.name}
+                              </span>
+                              <span className="text-[11px] font-bold text-teal-700 dark:text-teal-400">
+                                · {roleLabel}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                              <span>
+                                الإجمالي: <strong className="font-mono-tabular text-slate-800 dark:text-slate-200">{group.totalCount}</strong>
+                              </span>
+                              <span>
+                                معتمدون: <strong className="font-mono-tabular text-emerald-700 dark:text-emerald-400">{group.approvedCount}</strong>
+                              </span>
+                              <span>
+                                بانتظار المراجعة: <strong className="font-mono-tabular text-amber-700 dark:text-amber-300">{group.pendingCount}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-bold text-teal-800 dark:text-teal-300">
+                            {isExpanded ? 'إخفاء القائمة' : 'عرض السائقين'}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="h-4 w-4 text-teal-800 dark:text-teal-300" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                          )}
+                        </div>
                       </button>
+
+                      {group.drivers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openLinkSupervisorModal(group.drivers)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 transition-colors shrink-0"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>نقل المجموعة لمشرف ({group.drivers.length})</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                        <table className="w-full text-right text-xs min-w-[760px]">
+                          <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
+                            <tr>
+                              <th className="px-4 py-2.5 font-bold">السائق</th>
+                              <th className="px-3 py-2.5 font-bold">الهاتف</th>
+                              <th className="px-3 py-2.5 font-bold">المركبة واللوحة</th>
+                              <th className="px-3 py-2.5 font-bold">خط السير</th>
+                              <th className="px-3 py-2.5 font-bold">الحالة</th>
+                              <th className="px-3 py-2.5 font-bold">الاشتراك</th>
+                              <th className="px-3 py-2.5 font-bold">تاريخ الإضافة</th>
+                              <th className="px-4 py-2.5 font-bold text-left">إجراء</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {group.drivers.map((drv) => (
+                              <tr
+                                key={drv.id}
+                                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                              >
+                                <td className="px-4 py-3">
+                                  <div className="font-bold text-slate-900 dark:text-white">
+                                    {drv.fullName}
+                                  </div>
+                                  <div className="text-[11px] font-mono-tabular text-teal-700 dark:text-teal-400">
+                                    {drv.driverCode}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 font-mono-tabular text-slate-700 dark:text-slate-300" dir="ltr">
+                                  {drv.phone}
+                                </td>
+                                <td className="px-3 py-3 text-slate-700 dark:text-slate-300">
+                                  <div className="font-semibold">
+                                    {VEHICLE_TYPE_LABELS[drv.vehicleType]}
+                                  </div>
+                                  <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                                    {drv.plateNumber}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title={drv.routeSummary}>
+                                  {drv.routeSummary}
+                                </td>
+                                <td className="px-3 py-3 whitespace-nowrap">
+                                  {renderApprovalStatusText(drv)}
+                                </td>
+                                <td className="px-3 py-3 whitespace-nowrap">
+                                  {renderSubscriptionBadge(drv)}
+                                </td>
+                                <td className="px-3 py-3 font-mono-tabular text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                  {formatDriverAddedDateAr(drv)}
+                                </td>
+                                <td className="px-4 py-3 text-left whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openLinkSupervisorModal(drv)}
+                                      className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-teal-300 dark:border-teal-700 px-2.5 py-1.5 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 transition-colors"
+                                    >
+                                      <Link2 className="h-3.5 w-3.5" />
+                                      <span>ربط بمشرف</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenInspect(drv)}
+                                      className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-1.5 text-[11px] font-bold transition-colors"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" />
+                                      <span>فحص</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenInspect(drv)}
-                      className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>فحص واعتماد</span>
-                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : filteredDrivers.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+            {isSupervisor
+              ? 'لم تقم بإضافة أي سائق بعد. يمكنك الإضافة مباشرة أو مشاركة رابط الدعوة الخاص بك أعلاه.'
+              : 'لا توجد طلبات أو سائقون مطابقون للتصفية الحالية.'}
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table View with 'أُضيف بواسطة' column */}
+            {viewMode === 'table' && (
+              <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-right text-xs min-w-[820px]">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">السائق</th>
+                      <th className="px-3 py-3 font-bold">الهاتف والمنطقة</th>
+                      <th className="px-3 py-3 font-bold">المركبة واللوحة</th>
+                      <th className="px-3 py-3 font-bold">خط السير</th>
+                      <th className="px-3 py-3 font-bold">أُضيف بواسطة</th>
+                      <th className="px-3 py-3 font-bold">الاشتراك</th>
+                      <th className="px-3 py-3 font-bold">تاريخ الإضافة</th>
+                      <th className="px-3 py-3 font-bold">الحالة</th>
+                      <th className="px-4 py-3 font-bold text-left">إجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                    {filteredDrivers.map((drv) => {
+                      const effSub = computeEffectiveSubscription(drv);
+                      const waReminder = buildDriverReminderWhatsAppUrl(drv, effSub);
+                      return (
+                        <tr
+                          key={drv.id}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                        >
+                          <td className="px-4 py-3">
+                            <div className="font-extrabold text-slate-900 dark:text-white">
+                              {drv.fullName}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-teal-800 dark:text-teal-300">
+                              {drv.driverCode}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="font-mono-tabular text-slate-800 dark:text-slate-200" dir="ltr">
+                              {drv.phone}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {drv.areaName}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="font-bold text-slate-800 dark:text-slate-200">
+                              {VEHICLE_TYPE_LABELS[drv.vehicleType]}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                              {drv.plateNumber} ({drv.seatCapacity} مقعد)
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-slate-600 dark:text-slate-300 max-w-[170px] truncate" title={drv.routeSummary}>
+                            {drv.routeSummary}
+                          </td>
+                          <td className="px-3 py-3 text-slate-700 dark:text-slate-300 font-semibold whitespace-nowrap">
+                            {getDriverAttributionLabel(drv, userNamesByUid)}
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            {renderSubscriptionBadge(drv)}
+                          </td>
+                          <td className="px-3 py-3 font-mono-tabular text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {formatDriverAddedDateAr(drv)}
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            {renderApprovalStatusText(drv)}
+                          </td>
+                          <td className="px-4 py-3 text-left whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {waReminder && (effSub.isReminderDue || effSub.isExpired || effSub.isSuspended) && (
+                                <a
+                                  href={waReminder}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => void handleReminderWhatsAppClick(drv)}
+                                  title="تذكير واتساب مجاني"
+                                  className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 text-[11px] font-bold transition-colors"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                </a>
+                              )}
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkSupervisorModal(drv)}
+                                  title="ربط أو نقل إلى مشرف"
+                                  className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-teal-300 dark:border-teal-700 px-2.5 py-1.5 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 transition-colors"
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                  <span>ربط بمشرف</span>
+                                </button>
+                              )}
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCreateModal(drv)}
+                                  className="min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                >
+                                  تعديل
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenInspect(drv)}
+                                className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-1.5 text-[11px] font-bold transition-colors"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>فحص واعتماد</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Cards View (always shown on mobile, or when selected on desktop) */}
+            <div className={`grid grid-cols-1 md:grid-cols-2 gap-3.5 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
+              {filteredDrivers.map((drv) => (
+                <div
+                  key={drv.id}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 hover:border-teal-700/40 transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            {drv.fullName}
+                          </span>
+                          <span className="font-mono-tabular text-xs font-bold text-teal-800 dark:text-teal-300">
+                            · {drv.driverCode}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular" dir="ltr">
+                          {drv.phone} · {drv.areaName}
+                        </div>
+                      </div>
+
+                      {renderApprovalStatusText(drv)}
+                    </div>
+
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          {VEHICLE_TYPE_LABELS[drv.vehicleType]} — {drv.vehicleModel}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-400">
+                          {drv.plateNumber} ({drv.seatCapacity} راكب)
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                        خط السير: {drv.routeSummary}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                        <span>
+                          أُضيف بواسطة:{' '}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            {getDriverAttributionLabel(drv, userNamesByUid)}
+                          </strong>
+                        </span>
+                        <span className="font-mono-tabular">{formatDriverAddedDateAr(drv)}</span>
+                      </div>
+                      <div className="pt-1 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                        {renderSubscriptionBadge(drv)}
+                        {canManageDriverSubscription(currentUser, drv) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openSubscriptionModal(
+                                drv,
+                                computeEffectiveSubscription(drv).isTrial ? 'activate' : 'renew'
+                              )
+                            }
+                            className="min-h-[36px] rounded-lg border border-teal-300 dark:border-teal-700 px-2.5 py-1 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 whitespace-nowrap"
+                          >
+                            {computeEffectiveSubscription(drv).isTrial ? 'تحويل لرسمي' : 'تجديد'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      الحالة: <strong className="text-slate-700 dark:text-slate-200">{DRIVER_AVAILABILITY_LABELS[drv.availabilityStatus]}</strong>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => openLinkSupervisorModal(drv)}
+                          className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-teal-300 dark:border-teal-700 px-3 py-1.5 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 whitespace-nowrap transition-colors"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>ربط بمشرف</span>
+                        </button>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => openCreateModal(drv)}
+                          className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
+                        >
+                          تعديل
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInspect(drv)}
+                        className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>فحص واعتماد</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
 
@@ -712,6 +2026,24 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   <div>
                     خط السير: <strong>{inspectedDriver.routeSummary}</strong>
                   </div>
+                  <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                    <div>
+                      أُضيف بواسطة:{' '}
+                      <strong>{getDriverAttributionLabel(inspectedDriver, userNamesByUid)}</strong> ·
+                      تاريخ الإضافة: <strong className="font-mono-tabular">{formatDriverAddedDateAr(inspectedDriver)}</strong>
+                    </div>
+                    {inspectedDriver.addedByUid &&
+                      inspectedDriver.addedByUid !== inspectedDriver.uid && (
+                        <div>
+                          هاتف المشرف المُضيف:{' '}
+                          <strong dir="ltr" className="font-mono-tabular">
+                            {inspectedDriver.addedByPhone ||
+                              userPhonesByUid[inspectedDriver.addedByUid] ||
+                              'غير مسجل'}
+                          </strong>
+                        </div>
+                      )}
+                  </div>
                 </div>
               </div>
 
@@ -752,27 +2084,105 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
             </div>
 
             {/* ID & Vehicle Photos */}
-            {inspectedDoc && (inspectedDoc.idCardFrontData || inspectedDoc.vehiclePhotoData) && (
+            {inspectedDoc &&
+              (inspectedDoc.idCardFrontData ||
+                inspectedDoc.idCardFrontKey ||
+                inspectedDoc.vehiclePhotoData ||
+                inspectedDoc.vehiclePhotoKey) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {inspectedDoc.idCardFrontData && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                    <div className="text-[11px] font-bold text-slate-500 mb-2">
-                      صورة الهوية المرفقة
+                {(inspectedDoc.idCardFrontData || inspectedDoc.idCardFrontKey) && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-slate-500">
+                        صورة الهوية المرفقة
+                      </div>
+                      {mediaPolicy.allowDownload ? (
+                        <button
+                          type="button"
+                          disabled={downloadingPhotoKey === 'id'}
+                          onClick={async () => {
+                            setDownloadingPhotoKey('id');
+                            try {
+                              await triggerProtectedMediaDownload({
+                                r2Key: inspectedDoc.idCardFrontKey,
+                                legacySrc: inspectedDoc.idCardFrontData,
+                                filename: `driver-id-${inspectedDriver.driverCode}.webp`,
+                              });
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : MEDIA_DOWNLOAD_DISABLED_MSG_AR
+                              );
+                            } finally {
+                              setDownloadingPhotoKey(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {downloadingPhotoKey === 'id' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Download className="h-3 w-3" />
+                          )}
+                          <span>تنزيل</span>
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          {MEDIA_DOWNLOAD_DISABLED_MSG_AR}
+                        </span>
+                      )}
                     </div>
-                    <img
-                      src={inspectedDoc.idCardFrontData}
+                    <SecureMediaImage
+                      legacySrc={inspectedDoc.idCardFrontData}
+                      r2Key={inspectedDoc.idCardFrontKey}
                       alt="الهوية"
                       className="w-full h-48 object-contain rounded-lg bg-slate-50 dark:bg-slate-950"
                     />
                   </div>
                 )}
-                {inspectedDoc.vehiclePhotoData && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                    <div className="text-[11px] font-bold text-slate-500 mb-2">
-                      صورة المركبة المرفقة
+                {(inspectedDoc.vehiclePhotoData || inspectedDoc.vehiclePhotoKey) && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-slate-500">
+                        صورة المركبة المرفقة
+                      </div>
+                      {mediaPolicy.allowDownload ? (
+                        <button
+                          type="button"
+                          disabled={downloadingPhotoKey === 'vehicle'}
+                          onClick={async () => {
+                            setDownloadingPhotoKey('vehicle');
+                            try {
+                              await triggerProtectedMediaDownload({
+                                r2Key: inspectedDoc.vehiclePhotoKey,
+                                legacySrc: inspectedDoc.vehiclePhotoData,
+                                filename: `driver-vehicle-${inspectedDriver.driverCode}.webp`,
+                              });
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : MEDIA_DOWNLOAD_DISABLED_MSG_AR
+                              );
+                            } finally {
+                              setDownloadingPhotoKey(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {downloadingPhotoKey === 'vehicle' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Download className="h-3 w-3" />
+                          )}
+                          <span>تنزيل</span>
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          {MEDIA_DOWNLOAD_DISABLED_MSG_AR}
+                        </span>
+                      )}
                     </div>
-                    <img
-                      src={inspectedDoc.vehiclePhotoData}
+                    <SecureMediaImage
+                      legacySrc={inspectedDoc.vehiclePhotoData}
+                      r2Key={inspectedDoc.vehiclePhotoKey}
                       alt="المركبة"
                       className="w-full h-48 object-contain rounded-lg bg-slate-50 dark:bg-slate-950"
                     />
@@ -849,19 +2259,142 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   )}
                 </div>
 
-                {canManage && (
-                  <button
-                    type="button"
-                    disabled={reviewing || !isOnline}
-                    onClick={() => handleDeleteDriver(inspectedDriver)}
-                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap transition-colors"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>حذف الملف</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      disabled={reviewing || !isOnline}
+                      onClick={() => openLinkSupervisorModal(inspectedDriver)}
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-teal-400 text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      <span>ربط بمشرف</span>
+                    </button>
+                  )}
+
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={reviewing || !isOnline}
+                      onClick={() => handleDeleteDriver(inspectedDriver)}
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>حذف الملف</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Subscription Control Section inside Inspect Modal */}
+            {(() => {
+              const eff = computeEffectiveSubscription(inspectedDriver);
+              const canEditSub = canManageDriverSubscription(currentUser, inspectedDriver);
+              const waUrl = buildDriverReminderWhatsAppUrl(inspectedDriver, eff);
+              const curLabel = formatSubscriptionCurrencyAr(eff.currency);
+              return (
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <CreditCard className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                      <span>إدارة الاشتراك الشهري والظهور على الخريطة</span>
+                    </div>
+                    {renderSubscriptionBadge(inspectedDriver)}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="text-slate-500">الاشتراك الشهري</div>
+                      <div className="mt-0.5 font-extrabold font-mono-tabular text-slate-900 dark:text-white">
+                        {eff.monthlyFeeAmount > 0
+                          ? `${eff.monthlyFeeAmount.toLocaleString('en-US')} ${curLabel}`
+                          : eff.isTrial
+                          ? 'تجريبي'
+                          : 'غير محدد'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="text-slate-500">موعد الاستحقاق</div>
+                      <div className="mt-0.5 font-bold font-mono-tabular text-slate-900 dark:text-white">
+                        {formatSubscriptionDateAr(eff.dueAtIso)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="text-slate-500">الظهور للركاب</div>
+                      <div className={`mt-0.5 font-extrabold ${eff.isVisibleOnMap ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                        {eff.isVisibleOnMap ? 'ظاهر على الخريطة' : 'مخفي مؤقتاً'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="text-slate-500">آخر سداد</div>
+                      <div className="mt-0.5 font-bold font-mono-tabular text-slate-900 dark:text-white">
+                        {formatSubscriptionDateAr(inspectedDriver.lastPaidAt)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {canEditSub && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => openSubscriptionModal(inspectedDriver, 'activate')}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                      >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        <span>تحويل إلى رسمي وتحديد السعر</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => openSubscriptionModal(inspectedDriver, 'renew')}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>تأكيد السداد وتجديد الفترة</span>
+                      </button>
+
+                      {eff.isVisibleOnMap ? (
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          onClick={() => openSubscriptionModal(inspectedDriver, 'suspend')}
+                          className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-rose-400 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" />
+                          <span>إيقاف الظهور</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!isOnline || reviewing}
+                          onClick={() => handleReactivateVisibility(inspectedDriver)}
+                          className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>إعادة تفعيل الظهور</span>
+                        </button>
+                      )}
+
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => void handleReminderWhatsAppClick(inspectedDriver)}
+                          className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-400 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 px-3.5 py-2 text-xs font-bold"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          <span>تذكير عبر واتساب (wa.me)</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -934,33 +2467,17 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   <div className="text-[11px] text-slate-500 mt-0.5">
                     تُحفظ بصورة مقيّدة ولا تظهر للركاب؛ ويمكن استخدام القراءة الذكية لتعبئة الحقول تلقائياً.
                   </div>
+                  <div className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>مستثنى دائماً من قيود إيقاف رفع الصور</span>
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                 {/* Preview & Upload Controls */}
                 <div className="md:col-span-5 space-y-2.5">
-                  <input
-                    ref={adminIdFileInputRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/*"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleModalIdFile(f);
-                      e.target.value = '';
-                    }}
-                  />
                   <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => adminIdFileInputRef.current?.click()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        adminIdFileInputRef.current?.click();
-                      }
-                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -969,34 +2486,49 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                       e.preventDefault();
                       e.stopPropagation();
                       const f = e.dataTransfer?.files?.[0];
-                      if (f) handleModalIdFile(f);
+                      if (f) void handleModalIdFile(f);
                     }}
-                    className="block rounded-xl border-2 border-dashed border-teal-600/40 hover:border-teal-600 dark:border-teal-500/40 dark:hover:border-teal-400 bg-slate-50 hover:bg-teal-50/20 dark:bg-slate-900 p-3 text-center cursor-pointer transition-all shadow-sm"
+                    className="relative block rounded-xl border-2 border-dashed border-teal-600/40 hover:border-teal-600 dark:border-teal-500/40 dark:hover:border-teal-400 bg-slate-50 hover:bg-teal-50/20 dark:bg-slate-900 p-3 text-center transition-all shadow-sm overflow-hidden"
                   >
-                    {formIdImage ? (
-                      <div className="relative">
-                        <img
-                          src={formIdImage}
+                    <input
+                      id={adminIdFileInputId}
+                      ref={adminIdFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      aria-label="رفع صورة البطاقة الشخصية للسائق"
+                      disabled={Boolean(idUploadStatus && (idUploadStatus.phase === 'compressing' || idUploadStatus.phase === 'uploading'))}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleModalIdFile(f);
+                      }}
+                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
+                    />
+                    {idUploadStatus && (idUploadStatus.phase === 'compressing' || idUploadStatus.phase === 'uploading') ? (
+                      <div className="py-8 flex flex-col items-center gap-2 text-teal-800 dark:text-teal-300 pointer-events-none">
+                        <Loader2 className="h-6 w-6 animate-spin" />
+                        <span className="text-[11px] font-bold">{idUploadStatus.message}</span>
+                        <div className="w-full max-w-[180px] h-1.5 rounded-full bg-teal-100 dark:bg-teal-900 overflow-hidden">
+                          <div
+                            className="h-full bg-teal-700 dark:bg-teal-400 transition-all duration-200"
+                            style={{ width: `${Math.max(8, idUploadStatus.progress)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : formIdImage || formIdImageKey ? (
+                      <div className="pointer-events-none">
+                        <SecureMediaImage
+                          legacySrc={formIdImage}
+                          r2Key={formIdImageKey}
                           alt="صورة البطاقة الشخصية للسائق"
                           className="w-full h-36 object-contain rounded-lg bg-slate-50 dark:bg-slate-950"
                         />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFormIdImage('');
-                          }}
-                          title="إزالة الصورة"
-                          className="absolute top-1 left-1 rounded-full bg-rose-600 text-white p-1 hover:bg-rose-700"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
                         <div className="mt-2 text-xs font-bold text-teal-800 dark:text-teal-400">
                           اضغط لتغيير الصورة أو اسحب ملفاً جديداً
                         </div>
                       </div>
                     ) : (
-                      <div className="py-5 flex flex-col items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <div className="py-5 flex flex-col items-center gap-1.5 text-slate-500 dark:text-slate-400 pointer-events-none">
                         <Camera className="h-7 w-7 text-teal-700 dark:text-teal-400" />
                         <span className="text-[11px] font-semibold text-slate-800 dark:text-white">
                           ارفع أو التقط صورة واضحة للبطاقة الشخصية
@@ -1004,12 +2536,92 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                         <span className="text-[10px] text-slate-400">
                           اضغط هنا لاختيار ملف من الجهاز أو اسحب الصورة هنا
                         </span>
-                        <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-teal-800 text-white px-3 py-1.5 text-xs font-bold shadow-sm">
+                        <span className="mt-1.5 inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-800 text-white px-3.5 py-2 text-xs font-bold shadow-sm">
                           <Upload className="h-3.5 w-3.5" />
                           <span>رفع صورة البطاقة *</span>
-                        </div>
+                        </span>
                       </div>
                     )}
+                    {(formIdImage || formIdImageKey) &&
+                      !(idUploadStatus && (idUploadStatus.phase === 'compressing' || idUploadStatus.phase === 'uploading')) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (formIdImageKey) removedR2KeysRef.current.add(formIdImageKey);
+                            setFormIdImage('');
+                            setFormIdImageKey('');
+                            setFormIdOcrPreviewDataUrl('');
+                            setIdUploadStatus(null);
+                          }}
+                          title="إزالة الصورة"
+                          aria-label="إزالة صورة البطاقة"
+                          className="absolute top-2 left-2 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-rose-600 text-white shadow-md hover:bg-rose-700 transition-colors cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                  </div>
+
+                  {idUploadStatus?.phase === 'done' && (formIdImage || formIdImageKey) && (
+                    <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{idUploadStatus.message}</span>
+                    </div>
+                  )}
+
+                  {idUploadStatus?.phase === 'error' && (
+                    <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-2.5 text-[11px] text-rose-800 dark:text-rose-200 flex items-start justify-between gap-2">
+                      <span className="whitespace-normal break-words leading-snug">{idUploadStatus.message}</span>
+                      {lastIdFileRef.current && (
+                        <button
+                          type="button"
+                          onClick={() => void handleModalIdFile(lastIdFileRef.current || undefined)}
+                          className="inline-flex min-h-[34px] items-center gap-1 px-2.5 py-1 rounded-md bg-rose-700 text-white font-bold shrink-0"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>إعادة</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Direct Native Action Buttons: Gallery & Camera (overlay file inputs) */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="relative overflow-hidden min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-700/40 dark:border-teal-500/40 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition-colors">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        aria-label="اختيار صورة البطاقة من الجهاز"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void handleModalIdFile(f);
+                        }}
+                        className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                      />
+                      <Upload className="h-3.5 w-3.5 pointer-events-none" />
+                      <span className="pointer-events-none">اختيار من الجهاز</span>
+                    </div>
+                    <div className="relative overflow-hidden min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                      <input
+                        id={adminIdCameraInputId}
+                        ref={adminIdCameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        aria-label="التقاط صورة البطاقة بالكاميرا"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void handleModalIdFile(f);
+                        }}
+                        className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                      />
+                      <Camera className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 pointer-events-none" />
+                      <span className="pointer-events-none">التقاط بالكاميرا</span>
+                    </div>
                   </div>
 
                   {/* Sample Card for instant testing */}
@@ -1019,6 +2631,10 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         const sample = createSampleIdCardDataUrl(formFullName || 'صالح عبده قاسم');
+                        if (formIdImageKey) removedR2KeysRef.current.add(formIdImageKey);
+                        setFormIdImageKey('');
+                        setFormIdOcrPreviewDataUrl('');
+                        setIdUploadStatus(null);
                         setFormIdImage(sample);
                         setModalError(null);
                       }}
@@ -1031,7 +2647,7 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
 
                   <button
                     type="button"
-                    disabled={!formIdImage || runningOcr || !isOnline}
+                    disabled={(!formIdImage && !formIdImageKey && !formIdOcrPreviewDataUrl) || runningOcr || !isOnline}
                     onClick={handleModalOcr}
                     className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3 py-2 text-xs font-bold disabled:opacity-50 transition-colors"
                   >
@@ -1259,26 +2875,92 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">صورة المركبة (اختياري)</label>
-                <label className="flex items-center justify-center gap-1.5 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold text-slate-900 dark:text-white cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>{formVehicleImage ? 'تغيير صورة الباص' : 'رفع صورة الباص'}</span>
+                <div
+                  title={!mediaPolicy.allowUpload ? MEDIA_UPLOAD_DISABLED_MSG_AR : undefined}
+                  className={`relative overflow-hidden flex items-center justify-center gap-1.5 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold text-slate-900 dark:text-white transition-colors ${
+                    mediaPolicy.allowUpload
+                      ? 'hover:bg-slate-100 dark:hover:bg-slate-700'
+                      : 'opacity-50 cursor-not-allowed'
+                  }`}
+                >
                   <input
+                    id={adminVehicleFileInputId}
+                    ref={adminVehicleFileInputRef}
                     type="file"
                     accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleModalVehicleFile(e.target.files?.[0])}
+                    aria-label="رفع صورة المركبة"
+                    disabled={!mediaPolicy.allowUpload}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleModalVehicleFile(f);
+                    }}
+                    className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
                   />
-                </label>
+                  {vehicleUploadStatus && (vehicleUploadStatus.phase === 'compressing' || vehicleUploadStatus.phase === 'uploading') ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700 pointer-events-none" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5 pointer-events-none" />
+                  )}
+                  <span className="pointer-events-none">
+                    {vehicleUploadStatus && (vehicleUploadStatus.phase === 'compressing' || vehicleUploadStatus.phase === 'uploading')
+                      ? vehicleUploadStatus.message
+                      : formVehicleImage || formVehicleImageKey
+                      ? 'تغيير صورة الباص'
+                      : 'رفع صورة الباص'}
+                  </span>
+                </div>
+                {!mediaPolicy.allowUpload && (
+                  <p className="mt-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                    {MEDIA_UPLOAD_DISABLED_MSG_AR}
+                  </p>
+                )}
+                {vehicleUploadStatus && (vehicleUploadStatus.phase === 'compressing' || vehicleUploadStatus.phase === 'uploading') && (
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className="h-full bg-teal-700 dark:bg-teal-400 transition-all duration-200"
+                      style={{ width: `${Math.max(8, vehicleUploadStatus.progress)}%` }}
+                    />
+                  </div>
+                )}
+                {vehicleUploadStatus?.phase === 'error' && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                    <span className="truncate">{vehicleUploadStatus.message}</span>
+                    {lastVehicleFileRef.current && (
+                      <button
+                        type="button"
+                        onClick={() => void handleModalVehicleFile(lastVehicleFileRef.current || undefined)}
+                        className="font-bold underline shrink-0"
+                      >
+                        إعادة
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            {formVehicleImage && (
-              <div>
-                <img
-                  src={formVehicleImage}
+            {(formVehicleImage || formVehicleImageKey) && (
+              <div className="flex items-start gap-2">
+                <SecureMediaImage
+                  legacySrc={formVehicleImage}
+                  r2Key={formVehicleImageKey}
                   alt="صورة المركبة"
-                  className="h-24 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
+                  className="h-24 w-40 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (formVehicleImageKey) removedR2KeysRef.current.add(formVehicleImageKey);
+                    setFormVehicleImage('');
+                    setFormVehicleImageKey('');
+                    setVehicleUploadStatus(null);
+                  }}
+                  title="إزالة صورة المركبة"
+                  className="rounded-lg border border-rose-200 dark:border-rose-800 p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             )}
 
@@ -1333,6 +3015,21 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
                   ))}
                 </select>
               </div>
+              {!editingDriver && (
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مدة الفترة التجريبية (أيام)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={90}
+                    value={formTrialDays}
+                    onChange={(e) => setFormTrialDays(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -1350,6 +3047,309 @@ export const AdminDriverManagement: React.FC<AdminDriverManagementProps> = ({
               >
                 {savingDriver && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{editingDriver ? 'حفظ التعديلات' : 'حفظ وإضافة السائق'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Subscription Activate / Renew / Suspend Modal */}
+      {subActionDriver && subActionMode && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
+          onClick={closeSubscriptionModal}
+        >
+          <form
+            onSubmit={handleSubmitSubscriptionModal}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-4 pb-safe"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <div className="text-[11px] font-bold text-teal-800 dark:text-teal-400 font-mono-tabular">
+                  {subActionDriver.fullName} · {subActionDriver.driverCode}
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {subActionMode === 'activate'
+                    ? 'تحويل إلى اشتراك رسمي وتحديد السعر'
+                    : subActionMode === 'renew'
+                    ? 'تأكيد السداد وتجديد الفترة'
+                    : 'إيقاف ظهور الباص على الخريطة'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeSubscriptionModal}
+                aria-label="إغلاق"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {subError && (
+              <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200">
+                {subError}
+              </div>
+            )}
+
+            {subActionMode !== 'suspend' ? (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      {subActionMode === 'activate' ? 'قيمة الاشتراك الشهري *' : 'المبلغ المدفوع *'}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={subFeeAmount}
+                      onChange={(e) => setSubFeeAmount(e.target.value)}
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      العملة
+                    </label>
+                    <select
+                      value={subCurrency}
+                      onChange={(e) => setSubCurrency(e.target.value)}
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
+                    >
+                      {CURRENCY_OPTIONS.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      مدة الدورة (أيام)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={366}
+                      required
+                      value={subCycleDays}
+                      onChange={(e) => setSubCycleDays(e.target.value)}
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
+                    />
+                  </div>
+                  {subActionMode === 'activate' && (
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        التذكير قبل الانتهاء (أيام)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={subReminderDays}
+                        onChange={(e) => setSubReminderDays(e.target.value)}
+                        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-mono-tabular"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {subActionMode === 'activate' && (
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={subRecordPayment}
+                      onChange={(e) => setSubRecordPayment(e.target.checked)}
+                      className="h-4 w-4 accent-teal-700"
+                    />
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      تسجيل دفعة التفعيل الأولى فوراً في سجل الدفعات (subscription_payments)
+                    </span>
+                  </label>
+                )}
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    ملاحظة / مرجع السند (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={subNote}
+                    onChange={(e) => setSubNote(e.target.value)}
+                    placeholder="مثال: تحويل بنكي أو استلام نقدي..."
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <p className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-amber-900 dark:text-amber-200 leading-relaxed">
+                  سيتم إخفاء الباص عن الركاب والخريطة مؤقتاً مع الاحتفاظ بكامل بيانات السائق وسجلاته وحقول التتبّع (addedByUid و addedAt) دون أي حذف.
+                </p>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    سبب الإيقاف
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={subNote}
+                    onChange={(e) => setSubNote(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={closeSubscriptionModal}
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={subSaving}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                  subActionMode === 'suspend'
+                    ? 'bg-rose-700 hover:bg-rose-800'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
+              >
+                {subSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {subActionMode === 'activate'
+                    ? 'تفعيل الاشتراك الرسمي'
+                    : subActionMode === 'renew'
+                    ? 'تأكيد السداد والتجديد'
+                    : 'تأكيد إيقاف الظهور'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin-only Safe Link Driver(s) to Supervisor Modal */}
+      {isSuperAdmin && linkTargetDrivers.length > 0 && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
+          onClick={() => !linkSaving && setLinkTargetDrivers([])}
+        >
+          <form
+            onSubmit={handleConfirmLinkSupervisor}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <div className="text-xs font-bold text-teal-800 dark:text-teal-400">
+                  ربط {linkTargetDrivers.length === 1 ? 'سائق' : `${linkTargetDrivers.length} سائقين`} بمشرف (للمسؤول الأعلى فقط)
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {linkTargetDrivers.length === 1
+                    ? `${linkTargetDrivers[0].fullName} (${linkTargetDrivers[0].driverCode})`
+                    : `ربط جماعي لـ ${linkTargetDrivers.length} سائقين`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={linkSaving}
+                onClick={() => setLinkTargetDrivers([])}
+                aria-label="إغلاق"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {linkError && (
+              <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200">
+                {linkError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 text-slate-600 dark:text-slate-300">
+                {linkTargetDrivers.length === 1 ? (
+                  <>
+                    الارتباط الحالي:{' '}
+                    <strong className="text-slate-900 dark:text-white">
+                      {getDriverAttributionLabel(linkTargetDrivers[0], userNamesByUid)}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    سيتم ربط{' '}
+                    <strong className="text-slate-900 dark:text-white">
+                      {linkTargetDrivers.length}
+                    </strong>{' '}
+                    سائقاً (مثل: {linkTargetDrivers.slice(0, 3).map((d) => d.fullName).join('، ')}
+                    {linkTargetDrivers.length > 3 ? ' ...' : ''})
+                  </>
+                )}
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  سيتم تحديث حقول التتبّع (addedByUid و addedByName و addedByPhone) وتوثيق كل تعديل في سجل التدقيق (audit_logs) مع الحفاظ التام على حالة السائق واشتراكه وسجلاته.
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  اختر المشرف أو المسؤول المضيف
+                </label>
+                <select
+                  value={linkSupervisorUid}
+                  onChange={(e) => setLinkSupervisorUid(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white font-bold"
+                >
+                  <option value="">-- اختر مشرفاً من القائمة --</option>
+                  {supervisorCandidates.map((cand) => (
+                    <option key={cand.uid} value={cand.uid}>
+                      {cand.fullName} ({cand.role === 'admin' ? 'مسؤول' : 'مشرف'}
+                      {cand.phone ? ` · ${cand.phone}` : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  أو أدخل معرّف المشرف (UID) مباشرة (اختياري)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={linkCustomUid}
+                  onChange={(e) => setLinkCustomUid(e.target.value)}
+                  placeholder="G8FzQfGG1Wf30x6Y4R2OoHchSKN2"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={linkSaving}
+                onClick={() => setLinkTargetDrivers([])}
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={linkSaving || (!linkSupervisorUid.trim() && !linkCustomUid.trim()) || !isOnline}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white px-5 py-2 text-xs font-bold disabled:opacity-50"
+              >
+                {linkSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>تأكيد الربط الآمن</span>
               </button>
             </div>
           </form>

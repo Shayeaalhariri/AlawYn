@@ -29,6 +29,8 @@ export const PolicyGateModal: React.FC<PolicyGateModalProps> = ({
       } else {
         await signOut(auth);
       }
+    } catch {
+      // Never block sign-out if a remote call fails
     } finally {
       setSigningOut(false);
     }

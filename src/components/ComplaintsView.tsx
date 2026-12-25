@@ -172,7 +172,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
       onClearPrefillTrip?.();
       setSuccessMsg(
         !isOnline || !isFirebaseAuthenticated
-          ? `تم حفظ الشكوى محلياً في طابور المزامنة برقم مرجعي: ${created.complaintCode} وستُرفع فور عودة الاتصال.`
+          ? `تم حفظ الشكوى برقم مرجعي: ${created.complaintCode} وسيتم إرسالها تلقائياً عند عودة الاتصال.`
           : `تم تسجيل الشكوى بنجاح برقم مرجعي: ${created.complaintCode}`
       );
     } catch (err) {
@@ -306,7 +306,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
 
       {!isOnline && (
         <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200">
-          أنت حالياً دون اتصال: يمكنك إرسال شكوى جديدة وسيتم حفظها في طابور المزامنة المحلي ورفعها تلقائياً عند عودة الإنترنت.
+          أنت حالياً دون اتصال: يمكنك إرسال شكوى جديدة وسيتم حفظها وإرسالها تلقائياً فور عودة الإنترنت.
         </div>
       )}
 

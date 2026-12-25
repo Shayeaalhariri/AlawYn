@@ -1,20 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   BellRing,
   CheckCheck,
   CheckCircle2,
+  FlaskConical,
+  Loader2,
   Megaphone,
   MessageCircle,
   Navigation,
+  RefreshCw,
   Send,
   ShieldAlert,
+  WifiOff,
 } from 'lucide-react';
 import {
   markAllNotificationsRead,
   markNotificationRead,
   registerDeviceWebNotifications,
   sendAdminBroadcastNotification,
+  sendSelfTestNotification,
+  type NotificationConnectionState,
 } from '../services/notificationService';
 import {
   NOTIFICATION_TYPE_LABELS,
@@ -27,6 +34,9 @@ interface NotificationsCenterViewProps {
   notifications: NotificationRecord[];
   canSendBroadcast: boolean;
   onNavigateTarget: (targetSection: string, targetEntityId?: string) => void;
+  connectionStatus?: NotificationConnectionState;
+  connectionError?: string | null;
+  onRetryConnection?: () => void;
 }
 
 export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = ({
@@ -34,6 +44,9 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   notifications,
   canSendBroadcast,
   onNavigateTarget,
+  connectionStatus = 'connected',
+  connectionError = null,
+  onRetryConnection,
 }) => {
   const [filter, setFilter] = useState<'all' | 'unread' | 'trips' | 'schedules' | 'broadcast'>(
     'all'
@@ -44,6 +57,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       : 'unsupported'
   );
   const [enablingPush, setEnablingPush] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
 
   const [broadcastAudience, setBroadcastAudience] = useState<'all' | 'drivers' | 'passengers'>('all');
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -53,6 +67,13 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    const syncPermission = () => setPermissionState(Notification.permission);
+    window.addEventListener('focus', syncPermission);
+    return () => window.removeEventListener('focus', syncPermission);
+  }, []);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -76,23 +97,64 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       const res = await registerDeviceWebNotifications(user.uid);
       setPermissionState(res.permission);
       if (res.permission === 'granted') {
-        setFeedback({
-          type: 'success',
-          text: 'تم تفعيل إشعارات المتصفح الفورية لهذا الجهاز بنجاح.',
-        });
+        if (!res.savedToCloud) {
+          setFeedback({
+            type: 'error',
+            text: 'تم منح إذن المتصفح، لكن تعذر حفظ حالة الجهاز في السحابة حالياً. تحقق من الاتصال وأعد المحاولة.',
+          });
+        } else if (!res.shownTestBanner) {
+          setFeedback({
+            type: 'success',
+            text: 'تم تفعيل وحفظ إذن التنبيهات. قد تمنع نافذة المعاينة المدمجة إظهار إشعار نظام خارجي، لذا ستصلك الإشعارات الفورية داخل التطبيق مباشرة.',
+          });
+        } else {
+          setFeedback({
+            type: 'success',
+            text: 'تم تفعيل تنبيهات المتصفح الفورية وحفظ حالة الجهاز بنجاح.',
+          });
+        }
       } else if (res.permission === 'denied') {
         setFeedback({
           type: 'error',
           text: 'تم رفض إذن الإشعارات من المتصفح. يمكنك السماح بها من إعدادات الموقع في شريط المتصفح.',
         });
+      } else if (res.permission === 'unsupported') {
+        setFeedback({
+          type: 'error',
+          text: 'المتصفح الحالي لا يدعم إشعارات الويب المباشرة، لكن الإشعارات داخل التطبيق تعمل بشكل فوري.',
+        });
       } else {
         setFeedback({
           type: 'error',
-          text: 'المتصفح الحالي لا يدعم إشعارات الويب المباشرة.',
+          text: 'لم يكتمل منح إذن إشعارات المتصفح. أعد المحاولة عند ظهور رسالة السماح.',
         });
       }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر طلب إذن الإشعارات من المتصفح.',
+      });
     } finally {
       setEnablingPush(false);
+    }
+  };
+
+  const handleSendTestNotification = async () => {
+    setSendingTest(true);
+    setFeedback(null);
+    try {
+      await sendSelfTestNotification(user);
+      setFeedback({
+        type: 'success',
+        text: 'تم إرسال إشعار اختبار فعلي عبر قاعدة البيانات الفورية (Firestore)؛ يفترض أن يظهر في القائمة وفي الشريط العلوي الآن.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'فشل إرسال إشعار الاختبار.',
+      });
+    } finally {
+      setSendingTest(false);
     }
   };
 
@@ -126,50 +188,109 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   return (
     <div className="space-y-5">
       {/* Header & Web Push Status */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
-            <BellRing className="w-5 h-5" />
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+              <BellRing className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                مركز الإشعارات والتنبيهات الفورية
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                إشعارات المشاوير، تذكيرات الجدولة، تنبيهات الرسائل، والإعلانات الإدارية في عدن.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              مركز الإشعارات والتنبيهات الفورية
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-              إشعارات المشاوير، تذكيرات الجدولة، تنبيهات الرسائل، والإعلانات الإدارية في عدن.
-            </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={sendingTest || connectionStatus === 'offline'}
+              onClick={handleSendTestNotification}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-300 dark:border-teal-700 bg-teal-50/70 dark:bg-teal-950/40 text-xs font-bold text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {sendingTest ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FlaskConical className="w-4 h-4" />
+              )}
+              <span>{sendingTest ? 'جاري الإرسال...' : 'اختبار الإشعارات'}</span>
+            </button>
+
+            {permissionState !== 'granted' ? (
+              <button
+                type="button"
+                disabled={enablingPush || permissionState === 'unsupported'}
+                onClick={handleEnableBrowserPush}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap"
+              >
+                <Bell className="w-4 h-4" />
+                <span>{enablingPush ? 'جاري التفعيل...' : 'تفعيل تنبيهات المتصفح'}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>تنبيهات المتصفح مفعّلة</span>
+              </span>
+            )}
+
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void markAllNotificationsRead(user, notifications)}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <CheckCheck className="w-4 h-4" />
+                <span>تحديد الكل كمقروء ({unreadCount})</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {permissionState !== 'granted' ? (
-            <button
-              type="button"
-              disabled={enablingPush || permissionState === 'unsupported'}
-              onClick={handleEnableBrowserPush}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap"
-            >
-              <Bell className="w-4 h-4" />
-              <span>{enablingPush ? 'جاري التفعيل...' : 'تفعيل تنبيهات المتصفح'}</span>
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>تنبيهات المتصفح مفعّلة</span>
+        {/* Live Connection Status Bar */}
+        <div
+          className={`rounded-2xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+            connectionStatus === 'connected'
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+              : connectionStatus === 'connecting'
+              ? 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+              : connectionStatus === 'offline'
+              ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'
+              : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            {connectionStatus === 'connected' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />}
+            {connectionStatus === 'connecting' && <Loader2 className="w-4 h-4 shrink-0 animate-spin mt-0.5 sm:mt-0" />}
+            {connectionStatus === 'offline' && <WifiOff className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />}
+            {connectionStatus === 'error' && <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />}
+            <span className="font-bold leading-relaxed">
+              {connectionStatus === 'connected' && 'متصل مباشرة بقناة الإشعارات الفورية (Firestore)'}
+              {connectionStatus === 'connecting' && 'جاري الاتصال بقناة الإشعارات الفورية...'}
+              {connectionStatus === 'offline' &&
+                (connectionError || 'غير متصل حالياً؛ يتم عرض آخر الإشعارات المحفوظة محلياً.')}
+              {connectionStatus === 'error' &&
+                (connectionError || 'تعذر الاتصال بقناة الإشعارات الفورية.')}
             </span>
-          )}
+          </div>
 
-          {unreadCount > 0 && (
+          {(connectionStatus === 'error' || connectionStatus === 'offline') && onRetryConnection && (
             <button
               type="button"
-              onClick={() => void markAllNotificationsRead(user, notifications)}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+              onClick={onRetryConnection}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-current/20 font-bold flex items-center justify-center gap-1.5 shrink-0 hover:bg-white dark:hover:bg-slate-900"
             >
-              <CheckCheck className="w-4 h-4" />
-              <span>تحديد الكل كمقروء ({unreadCount})</span>
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>إعادة الاتصال</span>
             </button>
           )}
         </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+          تعمل الإشعارات الفورية داخل التطبيق وتنبيهات المتصفح أثناء فتح التطبيق أو تبويب المتصفح. إشعارات الخلفية عند إغلاق التطبيق بالكامل تتطلب إعداد مفاتيح Web Push / FCM في لوحة Firebase.
+        </p>
       </div>
 
       {feedback && (
@@ -181,7 +302,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
           }`}
         >
           <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline shrink-0">
             إغلاق
           </button>
         </div>

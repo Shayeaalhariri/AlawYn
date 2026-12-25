@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
 } from 'firebase/auth';
 import {
+  Camera,
   CheckCircle2,
   FileText,
   KeyRound,
@@ -14,11 +15,21 @@ import {
   MapPin,
   Phone,
   Save,
+  Trash2,
   User as UserIcon,
 } from 'lucide-react';
-import { auth, formatFirebaseAuthErrorAr } from '../lib/firebase';
-import { extractPhoneFromAuthEmail, updateOwnProfile } from '../services/userService';
+import { useMediaPolicy } from '../contexts/MediaPolicyContext';
+import { auth, formatFirebaseAuthErrorAr, formatFirestoreErrorMessageAr } from '../lib/firebase';
 import {
+  deleteImageFromStorage,
+  resolveActiveStorageKind,
+  uploadImageToActiveStorage,
+  type ActiveStorageKind,
+} from '../services/mediaStorage';
+import { type R2UploadProgressState } from '../services/r2MediaService';
+import { extractPhoneFromAuthEmail, updateOwnAvatar, updateOwnProfile } from '../services/userService';
+import {
+  MEDIA_UPLOAD_DISABLED_MSG_AR,
   type DriverRecord,
   type PolicyDocument,
   ROLE_LABELS,
@@ -26,7 +37,7 @@ import {
   type UserProfile,
 } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SyncStatusBar } from './SyncStatusBar';
+import { SecureMediaImage } from './SecureMediaImage';
 
 interface UserProfileViewProps {
   profile: UserProfile;
@@ -53,6 +64,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   onManualSync,
   onSignOut,
 }) => {
+  const { policy: mediaPolicy } = useMediaPolicy();
   const [fullName, setFullName] = useState(profile.fullName);
   const [phone, setPhone] = useState(profile.phone);
   const [address, setAddress] = useState(profile.address);
@@ -67,6 +79,18 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [avatarStatus, setAvatarStatus] = useState<R2UploadProgressState>({
+    phase: 'idle',
+    progress: 0,
+    message: '',
+  });
+  const [lastAvatarFile, setLastAvatarFile] = useState<File | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [storageKind, setStorageKind] = useState<ActiveStorageKind>('none');
+
+  useEffect(() => {
+    void resolveActiveStorageKind().then(setStorageKind);
+  }, []);
 
   const isPhoneLocked =
     profile.authProvider === 'phone' || Boolean(extractPhoneFromAuthEmail(auth.currentUser?.email));
@@ -99,6 +123,90 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث البيانات.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAvatarSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    if (!mediaPolicy.allowUpload) {
+      setAvatarStatus({
+        phase: 'error',
+        progress: 0,
+        message: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      return;
+    }
+    setLastAvatarFile(file);
+
+    const activeKind = await resolveActiveStorageKind();
+    setStorageKind(activeKind);
+    if (activeKind === 'none') {
+      setAvatarStatus({
+        phase: 'error',
+        progress: 0,
+        message:
+          'لم يُفعّل مزوّد تخزين الصور السحابي بعد (Backblaze B2 أو Cloudflare R2). أضف الإعدادات المطلوبة واختبر الاتصال أولاً.',
+      });
+      return;
+    }
+
+    const oldAvatarKey = profile.avatarKey;
+    try {
+      const uploaded = await uploadImageToActiveStorage({
+        file,
+        category: 'avatar',
+        ownerId: profile.uid,
+        oldKey: oldAvatarKey,
+        uploadContext: 'profile_avatar',
+        onStatus: setAvatarStatus,
+      });
+
+      const nextProfile = await updateOwnAvatar(profile, {
+        avatarKey: uploaded.key,
+        avatarMimeType: uploaded.mimeType,
+        storageProvider: uploaded.storageProvider,
+      });
+      onProfileUpdated(nextProfile);
+      setAvatarStatus({
+        phase: 'done',
+        progress: 100,
+        message: 'تم تحديث صورتك الشخصية وحفظها بأمان.',
+      });
+      setFeedback(
+        uploaded.storageProvider === 'b2'
+          ? 'تم تحديث صورتك الشخصية وحفظها بأمان في Backblaze B2.'
+          : 'تم تحديث صورتك الشخصية وحفظها بأمان في Cloudflare R2.'
+      );
+      if (oldAvatarKey && oldAvatarKey !== uploaded.key) {
+        void deleteImageFromStorage(oldAvatarKey, profile.storageProvider || (storageKind === 'none' ? undefined : storageKind));
+      }
+      setLastAvatarFile(null);
+    } catch (err) {
+      const msg = formatFirestoreErrorMessageAr(err, 'تعذر تحديث الصورة الشخصية.');
+      setAvatarStatus({ phase: 'error', progress: 0, message: msg });
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!profile.avatarKey) return;
+    const oldKey = profile.avatarKey;
+    setErrorMsg(null);
+    setFeedback(null);
+    setAvatarStatus({ phase: 'uploading', progress: 40, message: 'جارٍ إزالة الصورة الشخصية…' });
+    try {
+      const nextProfile = await updateOwnAvatar(profile, {
+        avatarKey: '',
+        avatarMimeType: '',
+      });
+      onProfileUpdated(nextProfile);
+      void deleteImageFromStorage(oldKey, profile.storageProvider);
+      setAvatarStatus({ phase: 'idle', progress: 0, message: '' });
+      setFeedback('تمت إزالة الصورة الشخصية.');
+    } catch (err) {
+      const msg = formatFirestoreErrorMessageAr(err, 'تعذر إزالة الصورة الشخصية.');
+      setAvatarStatus({ phase: 'error', progress: 0, message: msg });
     }
   };
 
@@ -142,37 +250,91 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <SyncStatusBar
-        isOnline={isOnline}
-        pendingCount={pendingCount}
-        lastSyncAt={lastSyncAt}
-        isSyncing={isSyncing}
-        onManualSync={onManualSync}
-      />
-
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              {profile.fullName}
-            </h2>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>{ROLE_LABELS[profile.role]}</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                {STATUS_LABELS[profile.status]}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular" dir="ltr">
-                {profile.uid.slice(0, 10)}
-              </span>
-              {myDriverRecord && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular font-bold text-teal-700 dark:text-teal-400">
-                    كود السائق: {myDriverRecord.driverCode}
-                  </span>
-                </>
+          <div className="flex items-center gap-3.5">
+            <div className="relative h-16 w-16 shrink-0 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-teal-50 dark:bg-teal-950/40 flex items-center justify-center">
+              <SecureMediaImage
+                r2Key={profile.avatarKey}
+                alt={`صورة ${profile.fullName}`}
+                className="h-full w-full object-cover"
+                fallback={
+                  <UserIcon className="h-7 w-7 text-teal-700 dark:text-teal-400" />
+                }
+              />
+              {(avatarStatus.phase === 'compressing' || avatarStatus.phase === 'uploading') && (
+                <div className="absolute inset-0 bg-slate-950/60 flex items-center justify-center text-white">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                {profile.fullName}
+              </h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>{ROLE_LABELS[profile.role]}</span>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {STATUS_LABELS[profile.status]}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular" dir="ltr">
+                  {profile.uid.slice(0, 10)}
+                </span>
+                {myDriverRecord && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-tabular font-bold text-teal-700 dark:text-teal-400">
+                      كود السائق: {myDriverRecord.driverCode}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleAvatarSelected(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={
+                    !mediaPolicy.allowUpload ||
+                    avatarStatus.phase === 'compressing' ||
+                    avatarStatus.phase === 'uploading'
+                  }
+                  onClick={() => avatarInputRef.current?.click()}
+                  title={!mediaPolicy.allowUpload ? MEDIA_UPLOAD_DISABLED_MSG_AR : undefined}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{profile.avatarKey ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</span>
+                </button>
+                {profile.avatarKey && (
+                  <button
+                    type="button"
+                    disabled={avatarStatus.phase === 'uploading'}
+                    onClick={() => void handleRemoveAvatar()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 dark:border-rose-900/50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>إزالة</span>
+                  </button>
+                )}
+              </div>
+              {!mediaPolicy.allowUpload && (
+                <p className="mt-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                  {MEDIA_UPLOAD_DISABLED_MSG_AR}
+                </p>
               )}
             </div>
           </div>
@@ -186,6 +348,36 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             <span>تسجيل الخروج</span>
           </button>
         </div>
+
+        {(avatarStatus.phase === 'compressing' || avatarStatus.phase === 'uploading') && (
+          <div className="mt-4 space-y-1.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 p-3 text-xs text-teal-900 dark:text-teal-200">
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span>{avatarStatus.message}</span>
+              <span className="font-mono-tabular">{avatarStatus.progress}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-teal-200/70 dark:bg-teal-900">
+              <div
+                className="h-full bg-teal-700 dark:bg-teal-400 transition-all duration-200"
+                style={{ width: `${avatarStatus.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {avatarStatus.phase === 'error' && avatarStatus.message && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200">
+            <span>{avatarStatus.message}</span>
+            {lastAvatarFile && storageKind !== 'none' && (
+              <button
+                type="button"
+                onClick={() => void handleAvatarSelected(lastAvatarFile)}
+                className="rounded-lg border border-rose-300 dark:border-rose-700 px-2.5 py-1 text-[11px] font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40"
+              >
+                إعادة المحاولة
+              </button>
+            )}
+          </div>
+        )}
 
         {feedback && (
           <div className="mt-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">

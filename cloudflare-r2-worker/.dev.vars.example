@@ -1,0 +1,5 @@
+# متغيرات التطوير المحلي فقط (لا توجد مفاتيح API سرية مطلوبة لأن الربط مع R2 يتم عبر Binding داخلي)
+FIREBASE_PROJECT_ID=deep-acronym-65zxv
+FIRESTORE_DATABASE_ID=ai-studio-a4712b0e-d5fd-4d91-bc91-bdd2110d4c0e
+SUPER_ADMIN_EMAIL=eng.shayea@gmail.com
+ALLOWED_ORIGINS=http://localhost:3000,https://ais-dev-zqkeux57nkyfxc2aj2xxao-95580268701.europe-west3.run.app,https://ais-pre-zqkeux57nkyfxc2aj2xxao-95580268701.europe-west3.run.app

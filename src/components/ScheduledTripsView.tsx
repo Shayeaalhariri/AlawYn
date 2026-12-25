@@ -14,6 +14,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { usePriceVisibility } from '../contexts/PriceVisibilityContext';
 import {
   cancelTripSchedule,
   convertScheduleToTrip,
@@ -25,8 +26,14 @@ import {
   DEFAULT_ADEN_AREAS_CATALOG,
   haversineDistanceKm,
 } from '../services/areaLocationService';
+import {
+  updateDriverDefaultPrice,
+  validateDriverDefaultPrice,
+} from '../services/driverService';
 import { resolveOfficialFare } from '../services/pricingService';
 import {
+  APP_CURRENCY_LABEL_AR,
+  HIDDEN_PRICE_LABEL_AR,
   TRIP_SCHEDULE_STATUS_LABELS,
   VEHICLE_TYPE_LABELS,
   type AdenArea,
@@ -49,6 +56,7 @@ interface ScheduledTripsViewProps {
   preselectedDriver?: DriverRecord | null;
   onClearPreselectedDriver?: () => void;
   onConvertedToTrip: () => void;
+  onDriverUpdated?: (driver: DriverRecord) => void;
   onOpenChatWithDriver: (target: {
     driverUid: string;
     driverName: string;
@@ -90,8 +98,10 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
   preselectedDriver,
   onClearPreselectedDriver,
   onConvertedToTrip,
+  onDriverUpdated,
   onOpenChatWithDriver,
 }) => {
+  const { canViewAllPrices } = usePriceVisibility();
   const isApprovedDriver =
     Boolean(myDriverProfile) &&
     myDriverProfile?.approvalStatus === 'approved' &&
@@ -300,11 +310,34 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
     setBusyId(sched.id);
     setFeedback(null);
     try {
-      const customFare = Number(driverProposedFares[sched.id] || sched.estimatedFareYer);
+      const defaultOrEst =
+        myDriverProfile.defaultPrice && myDriverProfile.defaultPrice > 0
+          ? myDriverProfile.defaultPrice
+          : sched.estimatedFareYer;
+      const rawFare = driverProposedFares[sched.id] ?? String(defaultOrEst);
+      const check = validateDriverDefaultPrice(rawFare);
+      if (!check.valid) {
+        setFeedback({
+          type: 'error',
+          text: check.error || 'يرجى إدخال سعر صحيح وموجب.',
+        });
+        return;
+      }
+      const customFare = check.value;
       await driverAcceptSchedule(user, myDriverProfile, sched, customFare);
+
+      if (customFare !== myDriverProfile.defaultPrice) {
+        try {
+          const updatedDriver = await updateDriverDefaultPrice(user, myDriverProfile, customFare);
+          onDriverUpdated?.(updatedDriver);
+        } catch {
+          // Non-blocking
+        }
+      }
+
       setFeedback({
         type: 'success',
-        text: `تم قبول المشوار المجدول ${sched.scheduleCode}. سيصلك والراكب تذكير قبل الموعد.`,
+        text: `تم قبول المشوار المجدول ${sched.scheduleCode} وحفظ السعر (${customFare.toLocaleString('en-US')} ${APP_CURRENCY_LABEL_AR}) كسعر افتراضي. سيصلك والراكب تذكير قبل الموعد.`,
       });
     } catch (err) {
       setFeedback({
@@ -610,13 +643,22 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
 
           <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
-              <p>
-                التسعيرة التقديرية للمسار ({fareEstimate.distanceKm.toFixed(1)} كم):{' '}
-                <strong className="text-base font-mono-tabular font-extrabold text-teal-800 dark:text-teal-300">
-                  {fareEstimate.fareYer.toLocaleString('en-US')} ر.ي
-                </strong>{' '}
-                ({fareEstimate.pricingSource === 'official' ? 'تعرفة رسمية معتمدة' : 'تقدير المسافة'})
-              </p>
+              {canViewAllPrices ? (
+                <p>
+                  التسعيرة التقديرية للمسار ({fareEstimate.distanceKm.toFixed(1)} كم):{' '}
+                  <strong className="text-base font-mono-tabular font-extrabold text-teal-800 dark:text-teal-300">
+                    {fareEstimate.fareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+                  </strong>{' '}
+                  ({fareEstimate.pricingSource === 'official' ? 'تعرفة رسمية معتمدة' : 'تقدير المسافة'})
+                </p>
+              ) : (
+                <p>
+                  المسافة التقديرية للمسار ({fareEstimate.distanceKm.toFixed(1)} كم) ·{' '}
+                  <strong className="font-bold text-slate-800 dark:text-slate-200">
+                    {HIDDEN_PRICE_LABEL_AR}
+                  </strong>
+                </p>
+              )}
             </div>
             <button
               type="submit"
@@ -764,13 +806,27 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                     <div className="flex items-start gap-2">
                       <Users className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">السائق والتكلفة</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {canViewAllPrices ? 'السائق والتكلفة' : 'السائق'}
+                        </p>
                         <p className="font-bold text-slate-900 dark:text-white">
-                          {sched.driverName} ({sched.driverCode}) ·{' '}
-                          <span className="font-mono-tabular">
-                            {(sched.proposedFareYer || sched.estimatedFareYer).toLocaleString('en-US')}{' '}
-                            ر.ي
-                          </span>
+                          {sched.driverName} ({sched.driverCode})
+                          {canViewAllPrices ? (
+                            <>
+                              {' '}·{' '}
+                              <span className="font-mono-tabular">
+                                {(sched.proposedFareYer || sched.estimatedFareYer).toLocaleString('en-US')}{' '}
+                                {APP_CURRENCY_LABEL_AR}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              {' '}·{' '}
+                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                {HIDDEN_PRICE_LABEL_AR}
+                              </span>
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -892,15 +948,26 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                       <>
                         <input
                           type="number"
-                          value={driverProposedFares[sched.id] ?? String(sched.estimatedFareYer)}
+                          inputMode="numeric"
+                          min={1}
+                          max={1000000}
+                          step={1}
+                          value={
+                            driverProposedFares[sched.id] ??
+                            String(
+                              myDriverProfile?.defaultPrice && myDriverProfile.defaultPrice > 0
+                                ? myDriverProfile.defaultPrice
+                                : sched.estimatedFareYer
+                            )
+                          }
                           onChange={(e) =>
                             setDriverProposedFares((prev) => ({
                               ...prev,
                               [sched.id]: e.target.value,
                             }))
                           }
-                          className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular"
-                          placeholder="السعر ر.ي"
+                          className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular font-bold"
+                          placeholder={`السعر ${APP_CURRENCY_LABEL_AR}`}
                         />
                         <button
                           type="button"
@@ -948,14 +1015,25 @@ export const ScheduledTripsView: React.FC<ScheduledTripsViewProps> = ({
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
-                      value={driverProposedFares[sched.id] ?? String(sched.estimatedFareYer)}
+                      inputMode="numeric"
+                      min={1}
+                      max={1000000}
+                      step={1}
+                      value={
+                        driverProposedFares[sched.id] ??
+                        String(
+                          myDriverProfile?.defaultPrice && myDriverProfile.defaultPrice > 0
+                            ? myDriverProfile.defaultPrice
+                            : sched.estimatedFareYer
+                        )
+                      }
                       onChange={(e) =>
                         setDriverProposedFares((prev) => ({
                           ...prev,
                           [sched.id]: e.target.value,
                         }))
                       }
-                      className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular"
+                      className="w-28 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white px-2.5 text-xs font-mono-tabular font-bold"
                     />
                     <button
                       type="button"

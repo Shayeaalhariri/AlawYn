@@ -7,6 +7,7 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 100 },
         "phone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^\\+?[0-9]{7,15}$" },
         "email": { "type": "string", "maxLength": 120 },
         "address": { "type": "string", "maxLength": 200 },
@@ -18,6 +19,15 @@
         "authProvider": { "type": "string", "enum": ["google", "phone"] },
         "policyAcceptedVersion": { "type": "integer" },
         "policyAcceptedAt": { "type": "string", "maxLength": 40 },
+        "avatar": { "type": "string", "maxLength": 500 },
+        "avatarKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
+        "avatarMimeType": { "type": "string", "maxLength": 60 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "storageProvider": { "type": "string", "enum": ["firestore", "r2", "b2"] },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "lastSeen": { "type": "string", "maxLength": 40 },
+        "isOnline": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -97,11 +107,43 @@
         "cityDefault": { "type": "string", "minLength": 2, "maxLength": 80 },
         "allowDriverSelfRegister": { "type": "boolean" },
         "maintenanceMode": { "type": "boolean" },
+        "showPricesPublicly": { "type": "boolean" },
         "supportPhone": { "type": "string", "maxLength": 20 },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "cityDefault", "allowDriverSelfRegister", "maintenanceMode", "supportPhone", "updatedBy", "updatedAt"]
+    },
+    "MediaPolicy": {
+      "title": "MediaPolicy",
+      "description": "Centralized admin-controlled image upload/download policy with per-role rules and permanent driver personal photo upload exemption.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "globalAllowUpload": { "type": "boolean" },
+        "globalAllowDownload": { "type": "boolean" },
+        "rolePolicies": { "type": "object" },
+        "exemptDriverPersonalPhotoUpload": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "globalAllowUpload", "globalAllowDownload", "rolePolicies", "exemptDriverPersonalPhotoUpload", "updatedBy", "updatedAt"]
+    },
+    "MediaUserOverride": {
+      "title": "MediaUserOverride",
+      "description": "Per-user override for image upload and download permissions managed strictly by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator", "driver", "passenger"] },
+        "uploadMode": { "type": "string", "enum": ["inherit", "allow", "deny"] },
+        "downloadMode": { "type": "string", "enum": ["inherit", "allow", "deny"] },
+        "note": { "type": "string", "maxLength": 250 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "role", "uploadMode", "downloadMode", "note", "updatedBy", "updatedAt"]
     },
     "Driver": {
       "title": "Driver",
@@ -135,6 +177,38 @@
         "tripsCount": { "type": "integer" },
         "isActive": { "type": "boolean" },
         "vehiclePhotoData": { "type": "string", "maxLength": 280000 },
+        "vehiclePhotoKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
+        "defaultPrice": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "priceUpdatedAt": { "type": "string", "maxLength": 40 },
+        "priceUpdatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "priceUpdatedByName": { "type": "string", "maxLength": 100 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByName": { "type": "string", "maxLength": 100 },
+        "addedByPhone": { "type": "string", "maxLength": 20 },
+        "addedByRole": { "type": "string", "enum": ["supervisor", "admin"] },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "subscriptionStatus": { "type": "string", "enum": ["trial", "active", "reminder_due", "expired", "suspended"] },
+        "isVisibleOnMap": { "type": "boolean" },
+        "bookingEnabled": { "type": "boolean" },
+        "trialStartAt": { "type": "string", "maxLength": 40 },
+        "trialEndAt": { "type": "string", "maxLength": 40 },
+        "monthlyFeeAmount": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "currency": { "type": "string", "maxLength": 12 },
+        "billingCycleDays": { "type": "integer", "minimum": 1, "maximum": 366 },
+        "currentPeriodStartAt": { "type": "string", "maxLength": 40 },
+        "currentPeriodEndAt": { "type": "string", "maxLength": 40 },
+        "nextDueAt": { "type": "string", "maxLength": 40 },
+        "reminderDaysBefore": { "type": "integer", "minimum": 0, "maximum": 30 },
+        "reminderSentAt": { "type": "string", "maxLength": 40 },
+        "lastPaidAt": { "type": "string", "maxLength": 40 },
+        "lastPaidAmount": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "lastPaidByUid": { "type": "string", "maxLength": 128 },
+        "lastPaidByRole": { "type": "string", "enum": ["supervisor", "admin"] },
+        "convertedToOfficialAt": { "type": "string", "maxLength": 40 },
+        "convertedByUid": { "type": "string", "maxLength": 128 },
+        "suspendedAt": { "type": "string", "maxLength": 40 },
+        "suspendedByUid": { "type": "string", "maxLength": 128 },
+        "suspensionReason": { "type": "string", "maxLength": 300 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -146,6 +220,37 @@
         "approvalStatus", "availabilityStatus", "adminReviewNote", "approvedBy",
         "approvedAt", "ratingAvg", "ratingCount", "tripsCount", "isActive",
         "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "SubscriptionPayment": {
+      "title": "SubscriptionPayment",
+      "description": "Append-only monthly subscription payment ledger for drivers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "driverCode": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "paymentType": { "type": "string", "enum": ["official_activation", "renewal", "adjustment"] },
+        "amount": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "billingCycleDays": { "type": "integer", "minimum": 1, "maximum": 366 },
+        "periodStartAt": { "type": "string", "maxLength": 40 },
+        "periodEndAt": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recordedByRole": { "type": "string", "enum": ["admin", "supervisor"] },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "driverId", "driverUid", "driverName", "driverCode",
+        "addedByUid", "paymentType", "amount", "currency", "billingCycleDays",
+        "periodStartAt", "periodEndAt", "note", "recordedByUid",
+        "recordedByName", "recordedByRole", "paidAt", "createdAt"
       ]
     },
     "DriverDocument": {
@@ -164,6 +269,8 @@
         "licenseNumber": { "type": "string", "maxLength": 40 },
         "idCardFrontData": { "type": "string", "maxLength": 300000 },
         "vehiclePhotoData": { "type": "string", "maxLength": 300000 },
+        "idCardFrontKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
+        "vehiclePhotoKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
         "ocrExtractedJson": { "type": "string", "maxLength": 2000 },
         "ocrConfidence": { "type": "string", "enum": ["high", "medium", "low", "manual"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -609,8 +716,27 @@
         "type": { "type": "string", "enum": ["text", "image", "audio"] },
         "body": { "type": "string", "maxLength": 2000 },
         "mediaDataUrl": { "type": "string", "maxLength": 300000 },
+        "mediaKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
+        "storageProvider": { "type": "string", "enum": ["firestore", "r2", "b2"] },
         "mediaMimeType": { "type": "string", "maxLength": 60 },
         "audioDurationSec": { "type": "integer" },
+        "attachments": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "kind": { "type": "string", "enum": ["image", "audio"] },
+              "mediaDataUrl": { "type": "string", "maxLength": 200000 },
+              "mediaKey": { "type": "string", "maxLength": 260, "pattern": "^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$" },
+              "storageProvider": { "type": "string", "enum": ["firestore", "r2", "b2"] },
+              "mediaMimeType": { "type": "string", "maxLength": 60 },
+              "audioDurationSec": { "type": "integer" }
+            },
+            "required": ["id", "kind", "mediaDataUrl", "mediaMimeType"]
+          }
+        },
         "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
         "deliveredAt": { "type": "string", "maxLength": 40 },
         "readAt": { "type": "string", "maxLength": 40 },
@@ -751,6 +877,14 @@
       "schema": { "$ref": "#/entities/AppSetting" },
       "description": "Global application settings managed by Super Admin."
     },
+    "/media_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/MediaPolicy" },
+      "description": "Centralized image upload/download permission settings managed strictly by Super Admin."
+    },
+    "/media_user_overrides/{userId}": {
+      "schema": { "$ref": "#/entities/MediaUserOverride" },
+      "description": "Per-user image upload/download permission overrides managed strictly by Super Admin."
+    },
     "/areas/{areaId}": {
       "schema": { "$ref": "#/entities/Area" },
       "description": "Aden city districts with coordinates and polygon boundaries managed by Admin."
@@ -765,7 +899,11 @@
     },
     "/drivers/{driverId}": {
       "schema": { "$ref": "#/entities/Driver" },
-      "description": "Driver and vehicle operational profiles with approval workflow."
+      "description": "Driver and vehicle operational profiles with approval workflow and monthly subscription tracking."
+    },
+    "/subscription_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPayment" },
+      "description": "Append-only monthly subscription payment ledger isolated to driver owner, creator supervisor, and Super Admin."
     },
     "/driver_documents/{driverId}": {
       "schema": { "$ref": "#/entities/DriverDocument" },

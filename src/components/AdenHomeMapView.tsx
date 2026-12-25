@@ -36,6 +36,7 @@ import {
   formatFirestoreErrorMessageAr,
   googleProvider,
 } from '../lib/firebase';
+import { usePriceVisibility } from '../contexts/PriceVisibilityContext';
 import { useDeviceLocation } from '../hooks/useDeviceLocation';
 import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import {
@@ -53,6 +54,8 @@ import {
 import { fetchDrivers } from '../services/driverService';
 import { resolveOfficialFare } from '../services/pricingService';
 import {
+  APP_CURRENCY_LABEL_AR,
+  HIDDEN_PRICE_LABEL_AR,
   type AdenArea,
   AREA_PLACE_CATEGORY_LABELS,
   type AreaPlace,
@@ -108,6 +111,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   onOpenInternalChat,
   onScheduleWithDriver,
 }) => {
+  const { canViewAllPrices } = usePriceVisibility();
   const isUsingBaselineFallback = !loadingAreas && areas.length === 0;
   const activeAreas = useMemo<AdenArea[]>(() => {
     if (areas.length > 0) {
@@ -205,6 +209,14 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
   const [pickMode, setPickMode] = useState<'none' | 'origin' | 'destination'>('none');
+  const [scheduleTick, setScheduleTick] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setScheduleTick((t) => t + 1);
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [selectedOriginAreaId, setSelectedOriginAreaId] = useState<string>('');
   const [selectedOriginPlaceId, setSelectedOriginPlaceId] = useState<string>('');
@@ -341,6 +353,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
       (location.lat !== null && location.lng !== null
         ? { lat: location.lat, lng: location.lng }
         : null);
+    void scheduleTick;
     return rankDriversForPassenger({
       drivers,
       locations: driverLocations,
@@ -359,6 +372,7 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
     selectedOriginAreaId,
     selectedDestAreaId,
     routeDistanceKm,
+    scheduleTick,
   ]);
 
   const displayedDrivers = useMemo(() => {
@@ -1282,10 +1296,16 @@ export const AdenHomeMapView: React.FC<AdenHomeMapViewProps> = ({
                         </>
                       )}
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular font-bold text-slate-800 dark:text-slate-200">
-                        {farePreview.pricingSource === 'official' ? 'تسعيرة رسمية: ' : '~'}
-                        {farePreview.fareYer.toLocaleString('en-US')} ر.ي
-                      </span>
+                      {canViewAllPrices ? (
+                        <span className="font-mono-tabular font-bold text-slate-800 dark:text-slate-200">
+                          {farePreview.pricingSource === 'official' ? 'تسعيرة رسمية: ' : '~'}
+                          {farePreview.fareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-slate-600 dark:text-slate-400">
+                          {HIDDEN_PRICE_LABEL_AR}
+                        </span>
+                      )}
                     </div>
 
                     {matchReasons.length > 0 && (

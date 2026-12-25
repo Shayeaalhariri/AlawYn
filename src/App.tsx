@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { Loader2 } from 'lucide-react';
+import { BellRing, Bus, ChevronLeft, Loader2, X } from 'lucide-react';
 import { AccountSuspendedScreen } from './components/AccountSuspendedScreen';
 import { AdenHomeMapView } from './components/AdenHomeMapView';
 import { AdminAnalyticsView } from './components/AdminAnalyticsView';
@@ -15,15 +15,19 @@ import { ComplaintsView } from './components/ComplaintsView';
 import { DashboardShell } from './components/DashboardShell';
 import { DriverRegistrationView } from './components/DriverRegistrationView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FloatingAssistant } from './components/FloatingAssistant';
 import { NotificationsCenterView } from './components/NotificationsCenterView';
 import { OnboardingForm } from './components/OnboardingForm';
 import { PolicyAndSettingsAdmin } from './components/PolicyAndSettingsAdmin';
 import { PolicyGateModal } from './components/PolicyGateModal';
 import { RoleHomeOverview, type NavSection } from './components/RoleHomeOverview';
 import { ScheduledTripsView } from './components/ScheduledTripsView';
+import { SharedRoutePage } from './components/SharedRoutePage';
 import { TripsCenterView } from './components/TripsCenterView';
 import { UserProfileView } from './components/UserProfileView';
 import { WelcomeAuthScreen } from './components/WelcomeAuthScreen';
+import { MediaPolicyProvider } from './contexts/MediaPolicyContext';
+import { PriceVisibilityProvider } from './contexts/PriceVisibilityContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
 import { auth, testConnection } from './lib/firebase';
@@ -39,10 +43,17 @@ import {
 } from './lib/offlineDb';
 import { fetchAreaPlaces, fetchAreas } from './services/areaLocationService';
 import { getOrCreateConversation, subscribeMyConversations } from './services/chatService';
-import { fetchDrivers, fetchMyDriverApplication } from './services/driverService';
 import {
+  captureDriverReferralFromUrl,
+  fetchDrivers,
+  fetchMyDriverApplication,
+} from './services/driverService';
+import { clearAllMediaCaches } from './services/mediaStorage';
+import {
+  markNotificationRead,
   showLocalWebNotification,
   subscribeMyNotifications,
+  type NotificationConnectionState,
 } from './services/notificationService';
 import {
   downloadAdenOfflinePack,
@@ -121,6 +132,7 @@ function AppContent() {
   );
 
   const [activeSection, setActiveSection] = useState<NavSection>('map');
+  const [showSharedRoute, setShowSharedRoute] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [phoneRegistrationPending, setPhoneRegistrationPending] = useState(false);
   const phoneRegPendingRef = useRef(false);
@@ -136,7 +148,16 @@ function AppContent() {
     useState<DriverRecord | null>(null);
   const [complaintPrefillTrip, setComplaintPrefillTrip] = useState<TripRecord | null>(null);
 
+  const [notificationStatus, setNotificationStatus] =
+    useState<NotificationConnectionState>('connecting');
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [notifRetryKey, setNotifRetryKey] = useState(0);
+  const [liveToastNotification, setLiveToastNotification] = useState<NotificationRecord | null>(
+    null
+  );
+
   const seenNotificationIdsRef = useRef<Set<string> | null>(null);
+  const notifUserUidRef = useRef<string | null>(null);
 
   const refreshPricing = useCallback(async () => {
     const rules = await fetchPricingRules(true).catch(() => buildBaselinePricingCatalog());
@@ -190,6 +211,7 @@ function AppContent() {
     } catch {
       // ignore
     }
+    captureDriverReferralFromUrl();
     testConnection();
     getOfflineSession().then((saved) => {
       setOfflineSavedSession(saved);
@@ -230,27 +252,61 @@ function AppContent() {
       setMySchedules([]);
       setDriverAssignedSchedules([]);
       setOpenSchedules([]);
+      setNotificationStatus('offline');
+      setNotificationError(null);
+      setLiveToastNotification(null);
       seenNotificationIdsRef.current = null;
+      notifUserUidRef.current = null;
       return;
     }
 
-    fetchDrivers(false).then(setApprovedDrivers).catch(() => {});
+    if (notifUserUidRef.current !== (firebaseUser?.uid || profile.uid)) {
+      seenNotificationIdsRef.current = null;
+      notifUserUidRef.current = firebaseUser?.uid || profile.uid;
+    }
 
-    const unsubNotifs = subscribeMyNotifications(profile, (list) => {
-      setNotifications(list);
-      if (seenNotificationIdsRef.current === null) {
-        seenNotificationIdsRef.current = new Set(list.map((n) => n.id));
-        return;
-      }
-      for (const n of list) {
-        if (!seenNotificationIdsRef.current.has(n.id)) {
-          seenNotificationIdsRef.current.add(n.id);
-          if (!n.isRead && n.senderUid !== profile.uid) {
-            void showLocalWebNotification(n.title, n.body);
+    fetchDrivers(false)
+      .then(setApprovedDrivers)
+      .catch((err) => {
+        console.warn('[App] fetchDrivers(public) failed', {
+          fn: 'fetchDrivers',
+          collection: 'drivers',
+          code: (err as { code?: string })?.code || 'unknown',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+
+    const unsubNotifs = subscribeMyNotifications(
+      profile,
+      (list, meta) => {
+        setNotifications(list);
+        if (meta.source !== 'firestore') return;
+        if (seenNotificationIdsRef.current === null) {
+          seenNotificationIdsRef.current = new Set(list.map((n) => n.id));
+          return;
+        }
+        const now = Date.now();
+        for (const n of list) {
+          if (!seenNotificationIdsRef.current.has(n.id)) {
+            seenNotificationIdsRef.current.add(n.id);
+            const createdMs = n.createdAt ? new Date(String(n.createdAt)).getTime() : now;
+            const isRecent = Number.isNaN(createdMs) || now - createdMs < 2 * 60 * 1000;
+            const isSelfTest = n.title.includes('اختبار اتصال الإشعارات');
+            if (!n.isRead && isRecent && (n.senderUid !== profile.uid || isSelfTest)) {
+              setLiveToastNotification(n);
+              void showLocalWebNotification(n.title, n.body);
+            }
           }
         }
+      },
+      (error) => {
+        console.error('Notifications subscription error:', error);
+      },
+      (status, errorMessage) => {
+        setNotificationStatus(status);
+        setNotificationError(errorMessage ?? null);
       }
-    });
+    );
 
     const unsubConvs = subscribeMyConversations(profile.uid, setConversations);
     const unsubPassSchedules = subscribePassengerSchedules(profile.uid, setMySchedules);
@@ -279,9 +335,21 @@ function AppContent() {
     profile,
     firebaseUser?.uid,
     isOnline,
+    notifRetryKey,
     myDriverRecord?.approvalStatus,
     myDriverRecord?.isActive,
   ]);
+
+  // Auto-dismiss live in-app notification toast
+  useEffect(() => {
+    if (!liveToastNotification) return;
+    const timer = window.setTimeout(() => {
+      setLiveToastNotification((current) =>
+        current?.id === liveToastNotification.id ? null : current
+      );
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [liveToastNotification]);
 
   // Periodic server + client due-reminder check for scheduled trips
   useEffect(() => {
@@ -483,7 +551,15 @@ function AppContent() {
           void ensurePhoneRegistryForExistingUser(userDoc);
           let modDoc: ModeratorRecord | null = null;
           if (userDoc.role === 'moderator') {
-            modDoc = await fetchModeratorRecord(user.uid).catch(() => null);
+            modDoc = await fetchModeratorRecord(user.uid).catch((err) => {
+              console.warn('[App] fetchModeratorRecord failed', {
+                fn: 'fetchModeratorRecord',
+                collection: `moderators/${user.uid}`,
+                code: (err as { code?: string })?.code || 'unknown',
+                message: err instanceof Error ? err.message : String(err),
+              });
+              return null;
+            });
           }
           if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
           setModeratorRecord(modDoc);
@@ -563,6 +639,36 @@ function AppContent() {
     }
   }, [isOnline, firebaseUser, handleManualSync]);
 
+  // Keep driver application/approval state fresh when opening driver-facing views
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !firebaseUser ||
+      !auth.currentUser ||
+      auth.currentUser.uid !== firebaseUser.uid
+    ) {
+      return;
+    }
+    if (
+      activeSection !== 'driver_apply' &&
+      activeSection !== 'trips' &&
+      activeSection !== 'schedules'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    fetchMyDriverApplication(auth.currentUser.uid)
+      .then((freshDriver) => {
+        if (!cancelled) {
+          setMyDriverRecord(freshDriver);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, isOnline, firebaseUser]);
+
   const handleEnterOfflineSession = () => {
     if (!offlineSavedSession) return;
     setProfile(offlineSavedSession.profile);
@@ -595,13 +701,26 @@ function AppContent() {
     setProfile(null);
     setModeratorRecord(null);
     setMyDriverRecord(null);
-    await clearOfflineSession();
+    try {
+      await clearOfflineSession();
+    } catch {
+      // Never block sign-out on local storage cleanup errors
+    }
+    try {
+      clearAllMediaCaches();
+    } catch {
+      // ignore
+    }
     try {
       localStorage.removeItem('alawayn_user_session');
     } catch {
       // ignore
     }
-    await signOut(auth).catch(() => {});
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
+    }
   };
 
   if (!authReady || (loadingProfile && !phoneRegistrationPending)) {
@@ -735,13 +854,25 @@ function AppContent() {
       (perms.includes('view_reports') || perms.includes('review_complaints')));
 
   return (
-    <DashboardShell
+    <PriceVisibilityProvider
+      initialShowPricesPublicly={appSettings.showPricesPublicly}
+      isStaffOrAdmin={profile.role === 'super_admin' || profile.role === 'moderator'}
+      isAuthenticated={Boolean(firebaseUser && auth.currentUser)}
+    >
+      <MediaPolicyProvider
+        user={profile}
+        isAuthenticated={Boolean(firebaseUser && auth.currentUser)}
+      >
+        <DashboardShell
       profile={profile}
       moderatorRecord={moderatorRecord}
       myDriverRecord={myDriverRecord}
       allowDriverSelfRegister={appSettings.allowDriverSelfRegister}
       activeSection={activeSection}
-      onSelectSection={setActiveSection}
+      onSelectSection={(sec) => {
+        setShowSharedRoute(false);
+        setActiveSection(sec);
+      }}
       isOnline={isOnline}
       pendingCount={pendingCount}
       unreadNotificationsCount={unreadNotificationsCount}
@@ -749,40 +880,74 @@ function AppContent() {
       theme={theme}
       onToggleTheme={toggleTheme}
     >
-      {activeSection === 'map' && (
-        <AdenHomeMapView
-          profile={profile}
+      {showSharedRoute ? (
+        <SharedRoutePage
+          currentUser={profile}
           myDriverRecord={myDriverRecord}
           areas={areas}
-          areaPlaces={areaPlaces}
-          pricingRules={pricingRules}
           isOnline={isOnline}
-          loadingAreas={loadingAreas}
-          offlinePackMeta={offlinePackMeta}
-          downloadingPack={downloadingPack}
-          packProgress={packProgress}
-          onDownloadOfflinePack={() => runOfflineMapDownload(areas, areaPlaces)}
-          onOpenBusMap={() => setActiveSection('buses')}
-          onOpenTripsCenter={() => setActiveSection('trips')}
-          onOpenInternalChat={handleOpenInternalChatWithDriver}
-          onScheduleWithDriver={handleScheduleWithDriver}
-          onManageAreas={
-            canManageAreas
-              ? (initialId) => {
-                  setManageAreaInitialId(initialId ?? null);
-                  setActiveSection('areas');
-                }
-              : undefined
-          }
-          onAreasSeeded={
-            canManageAreas
-              ? (next) => {
-                  setAreas(next);
-                  cacheAreasList(next).catch(() => {});
-                }
-              : undefined
-          }
+          onBackHome={() => setShowSharedRoute(false)}
         />
+      ) : (
+        <>
+      {activeSection === 'map' && (
+        <div className="space-y-3">
+          <div className="px-3 pt-3 sm:px-4">
+            <button
+              type="button"
+              onClick={() => setShowSharedRoute(true)}
+              className="w-full min-h-[56px] rounded-2xl border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 hover:border-teal-500 dark:hover:border-teal-600 px-4 py-3 flex items-center justify-between gap-3 text-right transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="h-10 w-10 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
+                  <Bus className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    على خط السير
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    رحلات مشتركة على الخط مع حجز مقاعد وتتبع مباشر
+                  </div>
+                </div>
+              </div>
+              <ChevronLeft className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+            </button>
+          </div>
+          <AdenHomeMapView
+            profile={profile}
+            myDriverRecord={myDriverRecord}
+            areas={areas}
+            areaPlaces={areaPlaces}
+            pricingRules={pricingRules}
+            isOnline={isOnline}
+            loadingAreas={loadingAreas}
+            offlinePackMeta={offlinePackMeta}
+            downloadingPack={downloadingPack}
+            packProgress={packProgress}
+            onDownloadOfflinePack={() => runOfflineMapDownload(areas, areaPlaces)}
+            onOpenBusMap={() => setActiveSection('buses')}
+            onOpenTripsCenter={() => setActiveSection('trips')}
+            onOpenInternalChat={handleOpenInternalChatWithDriver}
+            onScheduleWithDriver={handleScheduleWithDriver}
+            onManageAreas={
+              canManageAreas
+                ? (initialId) => {
+                    setManageAreaInitialId(initialId ?? null);
+                    setActiveSection('areas');
+                  }
+                : undefined
+            }
+            onAreasSeeded={
+              canManageAreas
+                ? (next) => {
+                    setAreas(next);
+                    cacheAreasList(next).catch(() => {});
+                  }
+                : undefined
+            }
+          />
+        </div>
       )}
 
       {activeSection === 'buses' && (
@@ -824,6 +989,7 @@ function AppContent() {
           preselectedDriver={preselectedScheduleDriver}
           onClearPreselectedDriver={() => setPreselectedScheduleDriver(null)}
           onConvertedToTrip={() => setActiveSection('trips')}
+          onDriverUpdated={(drv) => setMyDriverRecord(drv)}
           onOpenChatWithDriver={(target) =>
             void handleOpenChatWithParticipant({
               passengerUid: profile.uid,
@@ -855,6 +1021,9 @@ function AppContent() {
           notifications={notifications}
           canSendBroadcast={canSendBroadcast}
           onNavigateTarget={handleNavigateFromNotification}
+          connectionStatus={notificationStatus}
+          connectionError={notificationError}
+          onRetryConnection={() => setNotifRetryKey((k) => k + 1)}
         />
       )}
 
@@ -916,8 +1085,12 @@ function AppContent() {
           profile={profile}
           areas={areas}
           isOnline={isOnline}
+          authReady={authReady}
+          hasCloudAuth={Boolean(firebaseUser && auth.currentUser)}
           allowSelfRegister={appSettings.allowDriverSelfRegister}
           existingDriver={myDriverRecord}
+          supportPhone={appSettings.supportPhone}
+          onRequireAuth={handleSignOut}
           onDriverSaved={(drv) => setMyDriverRecord(drv)}
         />
       )}
@@ -961,7 +1134,12 @@ function AppContent() {
         <PolicyAndSettingsAdmin
           currentUser={profile}
           isOnline={isOnline}
+          pendingCount={pendingCount}
+          lastSyncAt={lastSyncAt}
+          isSyncing={isSyncing}
+          onManualSync={handleManualSync}
           onPolicyUpdated={(updated) => setPolicy(updated)}
+          onSettingsUpdated={(nextSettings) => setAppSettings(nextSettings)}
         />
       )}
 
@@ -986,7 +1164,60 @@ function AppContent() {
           onSignOut={handleSignOut}
         />
       )}
-    </DashboardShell>
+      {liveToastNotification && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 left-4 right-4 sm:left-4 sm:right-auto sm:max-w-sm z-[60] bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-700 rounded-2xl shadow-xl p-3.5 flex items-start gap-3"
+        >
+          <div className="w-9 h-9 rounded-xl bg-teal-100 dark:bg-teal-900/60 text-teal-800 dark:text-teal-200 flex items-center justify-center shrink-0 mt-0.5">
+            <BellRing className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+              {liveToastNotification.title}
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+              {liveToastNotification.body}
+            </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const n = liveToastNotification;
+                  setLiveToastNotification(null);
+                  void markNotificationRead(profile, n);
+                  handleNavigateFromNotification(n.targetSection || 'notifications', n.targetEntityId);
+                }}
+                className="text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline"
+              >
+                فتح ←
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveToastNotification(null)}
+                className="text-xs text-slate-500 dark:text-slate-400 hover:underline"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق التنبيه"
+            onClick={() => setLiveToastNotification(null)}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+        </>
+      )}
+        <FloatingAssistant currentUser={profile} role={profile.role} activeTab={activeSection} myDriverRecord={myDriverRecord} isOnline={isOnline} onNavigate={setActiveSection} />
+        </DashboardShell>
+      </MediaPolicyProvider>
+    </PriceVisibilityProvider>
   );
 }
 

@@ -19,14 +19,18 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { usePriceVisibility } from '../contexts/PriceVisibilityContext';
 import { formatFirestoreErrorMessageAr } from '../lib/firebase';
 import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
 import { DEFAULT_ADEN_AREAS_CATALOG, haversineDistanceKm } from '../services/areaLocationService';
+import { SecureMediaImage } from './SecureMediaImage';
 import { formatRelativeAgeArabic } from '../services/busLocationService';
 import { resolveOfficialFare } from '../services/pricingService';
 import { createTripRequest } from '../services/tripService';
 import {
+  APP_CURRENCY_LABEL_AR,
+  HIDDEN_PRICE_LABEL_AR,
   type AdenArea,
   DRIVER_AVAILABILITY_LABELS,
   type DriverRecord,
@@ -76,6 +80,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
   onOpenInternalChat,
   onScheduleWithDriver,
 }) => {
+  const { canViewAllPrices } = usePriceVisibility();
   const { driver, location, freshness, distanceKm } = match;
   const activeAreas = useMemo(
     () =>
@@ -244,12 +249,20 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
         </div>
         {/* Top Vehicle Showcase Banner */}
         <div className="relative h-40 sm:h-44 w-full bg-slate-900 overflow-hidden">
-          {driver.vehiclePhotoData ? (
-            <img
-              src={driver.vehiclePhotoData}
+          {driver.vehiclePhotoData || driver.vehiclePhotoKey ? (
+            <SecureMediaImage
+              legacySrc={driver.vehiclePhotoData}
+              r2Key={driver.vehiclePhotoKey}
               alt={`${VEHICLE_TYPE_LABELS[driver.vehicleType]} — ${driver.vehicleModel}`}
-              referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
+              fallback={
+                <div className="h-full w-full bg-gradient-to-br from-teal-900 via-teal-800 to-slate-900 flex flex-col items-center justify-center text-white/90 gap-2 p-4">
+                  <Bus className="h-12 w-12 text-amber-300" />
+                  <div className="text-xs font-bold tracking-wide text-teal-100">
+                    {VEHICLE_TYPE_LABELS[driver.vehicleType]} · {driver.vehicleModel}
+                  </div>
+                </div>
+              }
             />
           ) : (
             <div className="h-full w-full bg-gradient-to-br from-teal-900 via-teal-800 to-slate-900 flex flex-col items-center justify-center text-white/90 gap-2 p-4">
@@ -322,11 +335,21 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
               <div className="text-slate-500 dark:text-slate-400">
-                {fareInfo.pricingSource === 'official' ? 'التسعيرة الرسمية' : 'التسعيرة التقديرية'}
+                {canViewAllPrices
+                  ? fareInfo.pricingSource === 'official'
+                    ? 'التسعيرة الرسمية'
+                    : 'التسعيرة التقديرية'
+                  : 'التسعيرة'}
               </div>
-              <div className="mt-1 font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
-                {fareInfo.fareYer.toLocaleString('en-US')} ر.ي
-              </div>
+              {canViewAllPrices ? (
+                <div className="mt-1 font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
+                  {fareInfo.fareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+                </div>
+              ) : (
+                <div className="mt-1 font-bold text-slate-700 dark:text-slate-300 leading-snug">
+                  {HIDDEN_PRICE_LABEL_AR}
+                </div>
+              )}
             </div>
           </div>
 
@@ -422,13 +445,13 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                     <CheckCircle2 className="h-5 w-5" />
                     <span>
                       {willQueueOffline
-                        ? 'تم حفظ طلب المشوار في طابور المزامنة المحلي!'
+                        ? 'تم حفظ طلب المشوار بنجاح!'
                         : 'تم إرسال طلب المشوار إلى السائق بنجاح!'}
                     </span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                     {willQueueOffline
-                      ? `سيُرسل طلبك تلقائياً إلى الكابتن ${driver.fullName} فور عودة الاتصال بالإنترنت، ويمكنك متابعته من قسم «المزامنة» أو «مشاويري».`
+                      ? `سيُرسل طلبك تلقائياً إلى الكابتن ${driver.fullName} فور عودة الاتصال بالإنترنت، ويمكنك متابعته من قسم «مشاويري».`
                       : (
                         <>
                           بمجرد أن يوافق الكابتن <strong>{driver.fullName}</strong> على الطلب، سيصلك إشعار داخل قسم «مشاويري وطلباتي» لإجراء <strong>التأكيد النهائي</strong> وتثبيت المشوار.
@@ -549,17 +572,25 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
                   <div className="rounded-xl bg-white dark:bg-slate-900 border border-teal-800/20 p-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="font-bold text-slate-900 dark:text-white">
-                        {fareInfo.pricingSource === 'official'
-                          ? 'تسعيرة الإدارة الرسمية لهذا المسار'
-                          : 'تسعيرة تقديرية حسب المسافة ونوع المركبة'}
+                        {canViewAllPrices
+                          ? fareInfo.pricingSource === 'official'
+                            ? 'تسعيرة الإدارة الرسمية لهذا المسار'
+                            : 'تسعيرة تقديرية حسب المسافة ونوع المركبة'
+                          : 'ملخص المسار والزمن التقريبي'}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular mt-0.5">
                         المسافة: {computedRouteDistanceKm} كم · الزمن التقريبي: ~{fareInfo.estimatedMinutes} دقيقة
                       </div>
                     </div>
-                    <div className="text-base font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
-                      {fareInfo.fareYer.toLocaleString('en-US')} ر.ي
-                    </div>
+                    {canViewAllPrices ? (
+                      <div className="text-base font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
+                        {fareInfo.fareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+                      </div>
+                    ) : (
+                      <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                        {HIDDEN_PRICE_LABEL_AR}
+                      </div>
+                    )}
                   </div>
 
                   {reqError && (

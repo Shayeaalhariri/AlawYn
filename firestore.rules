@@ -138,6 +138,12 @@ service cloud.firestore {
       );
     }
 
+    function isValidR2Key(key) {
+      return key is string
+        && key.size() <= 260
+        && (key == '' || key.matches('^(avatars|vehicles|kyc|chat-images)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$'));
+    }
+
     // --- Validation Blueprints ---
     function isValidUser(data) {
       return data.keys().hasAll([
@@ -147,13 +153,16 @@ service cloud.firestore {
           'policyAcceptedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'fullName', 'phone', 'email', 'address',
+          'uid', 'fullName', 'name', 'phone', 'email', 'address',
           'role', 'status', 'suspendedUntil', 'suspensionReason',
           'phoneVerified', 'authProvider', 'policyAcceptedVersion',
-          'policyAcceptedAt', 'createdAt', 'updatedAt'
+          'policyAcceptedAt', 'avatar', 'avatarKey', 'avatarMimeType',
+          'avatarUrl', 'photoURL', 'storageProvider', 'fcmToken',
+          'lastSeen', 'isOnline', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && (!('name' in data) || (data.name is string && data.name.size() <= 100))
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 && data.phone.matches('^\\+?[0-9]{7,15}$')
         && data.email is string && data.email.size() <= 120
         && data.address is string && data.address.size() <= 200
@@ -165,6 +174,14 @@ service cloud.firestore {
         && data.authProvider in ['google', 'phone']
         && data.policyAcceptedVersion is int && data.policyAcceptedVersion >= 0 && data.policyAcceptedVersion <= 1000
         && data.policyAcceptedAt is string && data.policyAcceptedAt.size() <= 40
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500))
+        && (!('avatarKey' in data) || isValidR2Key(data.avatarKey))
+        && (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType.size() <= 60))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500 && (data.avatarUrl == '' || data.avatarUrl.matches('^https://.*'))))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500 && (data.photoURL == '' || data.photoURL.matches('^https://.*'))))
+        && (!('storageProvider' in data) || data.storageProvider in ['firestore', 'r2', 'b2'])
+        && (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512))
+        && (!('isOnline' in data) || data.isOnline is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -237,12 +254,13 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'cityDefault', 'allowDriverSelfRegister',
-          'maintenanceMode', 'supportPhone', 'updatedBy', 'updatedAt'
+          'maintenanceMode', 'showPricesPublicly', 'supportPhone', 'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.cityDefault is string && data.cityDefault.size() >= 2 && data.cityDefault.size() <= 80
         && data.allowDriverSelfRegister is bool
         && data.maintenanceMode is bool
+        && (!('showPricesPublicly' in data) || data.showPricesPublicly is bool)
         && data.supportPhone is string && data.supportPhone.size() <= 20
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
@@ -268,36 +286,67 @@ service cloud.firestore {
         );
 
       allow update: if isValidId(userId)
-        && isVerifiedUser()
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isSignedIn()
+        && incoming().get('uid', userId) == existing().get('uid', userId)
+        && (!('createdAt' in existing()) || incoming().get('createdAt', null) == existing().get('createdAt', null))
         && (
           isSuperAdmin()
           || (
             hasModPermission('manage_users')
-            && existing().role != 'super_admin'
-            && incoming().role in ['passenger', 'driver']
+            && existing().get('role', 'passenger') != 'super_admin'
+            && incoming().get('role', 'passenger') in ['passenger', 'driver']
           )
           || (
             hasModPermission('approve_drivers')
-            && existing().role in ['passenger', 'driver']
-            && incoming().role in ['passenger', 'driver']
+            && existing().get('role', 'passenger') in ['passenger', 'driver']
+            && incoming().get('role', 'passenger') in ['passenger', 'driver']
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
           )
           || (
-            isOwner(userId)
-            && isPhoneIdentityConsistent(incoming().phone)
-            && (incoming().phone == existing().phone || isPhoneRegistryBound(incoming().phone, userId))
-            && existing().status == 'active'
-            && incoming().role == existing().role
-            && incoming().status == existing().status
-            && incoming().suspendedUntil == existing().suspendedUntil
-            && incoming().suspensionReason == existing().suspensionReason
+            request.auth.uid == userId
+            && incoming().get('role', 'passenger') == existing().get('role', 'passenger')
+            && incoming().get('status', 'active') == existing().get('status', 'active')
+            && incoming().get('isAdmin', false) == existing().get('isAdmin', false)
+            && incoming().get('permissions', []) == existing().get('permissions', [])
+            && incoming().get('balance', 0) == existing().get('balance', 0)
+            && incoming().get('suspendedUntil', '') == existing().get('suspendedUntil', '')
+            && incoming().get('suspensionReason', '') == existing().get('suspensionReason', '')
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'phone', 'email', 'address',
-              'phoneVerified', 'policyAcceptedVersion', 'policyAcceptedAt', 'updatedAt'
+              'fcmToken', 'lastSeen', 'isOnline', 'updatedAt'
             ])
+            && (!('fcmToken' in incoming().diff(existing()).affectedKeys()) || (incoming().fcmToken is string && incoming().fcmToken.size() <= 512))
+            && (!('isOnline' in incoming().diff(existing()).affectedKeys()) || incoming().isOnline is bool)
+            && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
+          )
+          || (
+            request.auth.uid == userId
+            && existing().get('status', 'active') == 'active'
+            && incoming().get('role', 'passenger') == existing().get('role', 'passenger')
+            && incoming().get('status', 'active') == existing().get('status', 'active')
+            && incoming().get('isAdmin', false) == existing().get('isAdmin', false)
+            && incoming().get('permissions', []) == existing().get('permissions', [])
+            && incoming().get('balance', 0) == existing().get('balance', 0)
+            && incoming().get('suspendedUntil', '') == existing().get('suspendedUntil', '')
+            && incoming().get('suspensionReason', '') == existing().get('suspensionReason', '')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'name', 'phone', 'email', 'address',
+              'phoneVerified', 'policyAcceptedVersion', 'policyAcceptedAt',
+              'avatar', 'avatarKey', 'avatarMimeType', 'avatarUrl', 'photoURL',
+              'storageProvider', 'fcmToken', 'lastSeen', 'isOnline', 'updatedAt'
+            ])
+            && (
+              !('phone' in incoming().diff(existing()).affectedKeys())
+              || (isPhoneIdentityConsistent(incoming().phone) && isPhoneRegistryBound(incoming().phone, userId))
+            )
+            && (!('avatar' in incoming().diff(existing()).affectedKeys()) || (incoming().avatar is string && incoming().avatar.size() <= 500))
+            && (!('avatarKey' in incoming().diff(existing()).affectedKeys()) || isValidR2Key(incoming().avatarKey))
+            && (!('avatarMimeType' in incoming().diff(existing()).affectedKeys()) || (incoming().avatarMimeType is string && incoming().avatarMimeType.size() <= 60))
+            && (!('avatarUrl' in incoming().diff(existing()).affectedKeys()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 500 && (incoming().avatarUrl == '' || incoming().avatarUrl.matches('^https://.*'))))
+            && (!('photoURL' in incoming().diff(existing()).affectedKeys()) || (incoming().photoURL is string && incoming().photoURL.size() <= 500 && (incoming().photoURL == '' || incoming().photoURL.matches('^https://.*'))))
+            && (!('storageProvider' in incoming().diff(existing()).affectedKeys()) || incoming().storageProvider in ['firestore', 'r2', 'b2'])
+            && (!('fcmToken' in incoming().diff(existing()).affectedKeys()) || (incoming().fcmToken is string && incoming().fcmToken.size() <= 512))
+            && (!('isOnline' in incoming().diff(existing()).affectedKeys()) || incoming().isOnline is bool)
+            && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
           )
         );
 
@@ -402,12 +451,27 @@ service cloud.firestore {
           )
           || (
             incoming().targetType == 'driver'
-            && incoming().targetId == request.auth.uid
             && incoming().actorRole in ['passenger', 'driver']
-            && incoming().actionType in ['driver_application_submitted', 'driver_application_resubmitted']
+            && (
+              (
+                incoming().targetId == request.auth.uid
+                && incoming().actionType in ['driver_application_submitted', 'driver_application_resubmitted']
+              )
+              || (
+                incoming().actorRole == 'driver'
+                && incoming().actionType == 'driver_default_price_updated'
+                && (
+                  incoming().targetId == request.auth.uid
+                  || (
+                    exists(/databases/$(database)/documents/drivers/$(incoming().targetId))
+                    && get(/databases/$(database)/documents/drivers/$(incoming().targetId)).data.uid == request.auth.uid
+                  )
+                )
+              )
+            )
           )
           || (
-            incoming().targetType in ['trip_request', 'trip', 'trip_schedule', 'chat_report', 'rating', 'complaint']
+            incoming().targetType in ['trip_request', 'trip', 'trip_schedule', 'chat_report', 'chat_message', 'rating', 'complaint']
             && incoming().actorRole in ['passenger', 'driver']
             && incoming().actionType in [
               'trip_request_created',
@@ -424,6 +488,8 @@ service cloud.firestore {
               'trip_schedule_converted',
               'trip_schedule_cancelled',
               'chat_report_submitted',
+              'chat_message_deleted',
+              'chat_attachment_deleted',
               'complaint_submitted'
             ]
           )
@@ -589,17 +655,28 @@ service cloud.firestore {
           'vehicleColor', 'plateNumber', 'seatCapacity', 'routeAreaIds', 'routeSummary',
           'approvalStatus', 'availabilityStatus', 'adminReviewNote', 'approvedBy',
           'approvedAt', 'ratingAvg', 'ratingCount', 'tripsCount', 'isActive',
-          'vehiclePhotoData', 'lastRatedTripId', 'createdBy', 'createdAt', 'updatedAt'
+          'vehiclePhotoData', 'vehiclePhotoKey', 'lastRatedTripId',
+          'defaultPrice', 'priceUpdatedAt', 'priceUpdatedBy', 'priceUpdatedByName',
+          'addedByUid', 'addedByName', 'addedByPhone', 'addedByRole', 'addedAt',
+          'subscriptionStatus', 'isVisibleOnMap', 'bookingEnabled',
+          'trialStartAt', 'trialEndAt', 'monthlyFeeAmount', 'currency',
+          'billingCycleDays', 'currentPeriodStartAt', 'currentPeriodEndAt',
+          'nextDueAt', 'reminderDaysBefore', 'reminderSentAt',
+          'lastPaidAt', 'lastPaidAmount', 'lastPaidByUid', 'lastPaidByRole',
+          'convertedToOfficialAt', 'convertedByUid',
+          'suspendedAt', 'suspendedByUid', 'suspensionReason',
+          'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
+        && isValidId(data.createdBy)
         && data.driverCode is string && data.driverCode.size() >= 3 && data.driverCode.size() <= 24
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
-        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 && data.phone.matches('^\\+?[0-9]{7,15}$')
+        && data.phone is string && data.phone.matches('^\\+?[0-9]{7,15}$')
         && data.whatsappPhone is string && data.whatsappPhone.size() <= 20
-        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.city is string && data.city.size() <= 60
         && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 64
-        && data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 80
+        && data.areaName is string && data.areaName.size() <= 80
         && data.address is string && data.address.size() <= 200
         && data.vehicleType in ['bus_micro', 'bus_coaster', 'van', 'taxi']
         && data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 80
@@ -619,10 +696,62 @@ service cloud.firestore {
         && data.tripsCount is int && data.tripsCount >= 0
         && data.isActive is bool
         && (!('vehiclePhotoData' in data) || (data.vehiclePhotoData is string && data.vehiclePhotoData.size() <= 280000))
-        && (!('lastRatedTripId' in data) || isValidId(data.lastRatedTripId))
-        && isValidId(data.createdBy)
+        && (!('vehiclePhotoKey' in data) || isValidR2Key(data.vehiclePhotoKey))
+        && (!('defaultPrice' in data) || (data.defaultPrice is int && data.defaultPrice >= 1 && data.defaultPrice <= 1000000))
+        && (!('addedByUid' in data) || data.addedByUid == '' || isValidId(data.addedByUid))
+        && (!('addedByPhone' in data) || (data.addedByPhone is string && data.addedByPhone.size() <= 20))
+        && (!('addedByRole' in data) || data.addedByRole in ['supervisor', 'admin'])
+        && (!('addedAt' in data) || data.addedAt is timestamp || (data.addedAt is string && data.addedAt.size() <= 40))
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'reminder_due', 'expired', 'suspended'])
+        && (!('monthlyFeeAmount' in data) || (data.monthlyFeeAmount is number && data.monthlyFeeAmount >= 0 && data.monthlyFeeAmount <= 10000000))
+        && (!('isVisibleOnMap' in data) || data.isVisibleOnMap is bool)
+        && (!('bookingEnabled' in data) || data.bookingEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function canCreateDriver(driverId, data) {
+      return isValidId(driverId)
+        && isVerifiedUser()
+        && isValidDriver(data)
+        && data.id == driverId
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && 'addedByUid' in data
+        && 'addedByName' in data
+        && 'addedByRole' in data
+        && 'addedAt' in data
+        && data.addedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            driverId == request.auth.uid
+            && data.uid == request.auth.uid
+            && data.createdBy == request.auth.uid
+            && data.approvalStatus == 'pending_review'
+            && data.isActive == false
+            && data.approvedBy == ''
+            && data.ratingCount == 0
+            && data.tripsCount == 0
+            && (
+              data.addedByUid == request.auth.uid
+              || exists(/databases/$(database)/documents/moderators/$(data.addedByUid))
+              || (
+                exists(/databases/$(database)/documents/users/$(data.addedByUid))
+                && get(/databases/$(database)/documents/users/$(data.addedByUid)).data.role == 'super_admin'
+              )
+            )
+            && (!('subscriptionStatus' in data) || data.subscriptionStatus == 'trial')
+            && (!('monthlyFeeAmount' in data) || data.monthlyFeeAmount == 0)
+            && (!('isVisibleOnMap' in data) || data.isVisibleOnMap == true)
+            && (!('bookingEnabled' in data) || data.bookingEnabled == true)
+          )
+          || (
+            isStaffDriverManager()
+            && data.addedByUid == request.auth.uid
+            && data.addedByRole == 'supervisor'
+          )
+        );
     }
 
     function isValidDriverDocument(data) {
@@ -635,8 +764,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'driverId', 'uid', 'idType', 'idNumber', 'fullNameOnId',
           'birthDate', 'issuePlace', 'expiryDate', 'licenseNumber',
-          'idCardFrontData', 'vehiclePhotoData', 'ocrExtractedJson',
-          'ocrConfidence', 'createdAt', 'updatedAt'
+          'idCardFrontData', 'vehiclePhotoData', 'idCardFrontKey', 'vehiclePhotoKey',
+          'ocrExtractedJson', 'ocrConfidence', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.driverId)
         && isValidId(data.uid)
@@ -649,109 +778,247 @@ service cloud.firestore {
         && data.licenseNumber is string && data.licenseNumber.size() <= 40
         && data.idCardFrontData is string && data.idCardFrontData.size() <= 300000
         && data.vehiclePhotoData is string && data.vehiclePhotoData.size() <= 300000
+        && (!('idCardFrontKey' in data) || isValidR2Key(data.idCardFrontKey))
+        && (!('vehiclePhotoKey' in data) || isValidR2Key(data.vehiclePhotoKey))
         && data.ocrExtractedJson is string && data.ocrExtractedJson.size() <= 2000
         && data.ocrConfidence in ['high', 'medium', 'low', 'manual']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    // Operational Driver & Vehicle Profiles (unapproved apps isolated to applicant & staff)
+    // Operational Driver & Vehicle Profiles (unapproved apps isolated to applicant, creator supervisor, & super_admin)
     match /drivers/{driverId} {
       allow get: if isValidId(driverId) && isVerifiedUser() && (
-        existing().approvalStatus == 'approved'
-        || existing().uid == request.auth.uid
-        || isStaffDriverManager()
-        || isStaffAnalyticsViewer()
+        isSuperAdmin()
+        || (resource == null && driverId == request.auth.uid)
+        || (
+          resource != null
+          && (
+            existing().approvalStatus == 'approved'
+            || existing().uid == request.auth.uid
+            || (
+              'addedByUid' in existing()
+              && existing().addedByUid == request.auth.uid
+            )
+          )
+        )
       );
       allow list: if isVerifiedUser() && (
         resource.data.approvalStatus == 'approved'
         || resource.data.uid == request.auth.uid
-        || isStaffDriverManager()
-        || isStaffAnalyticsViewer()
+        || isSuperAdmin()
+        || resource.data.addedByUid == request.auth.uid
       );
 
-      allow create: if isValidId(driverId)
-        && isVerifiedUser()
-        && isValidDriver(incoming())
-        && incoming().id == driverId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (
-          (
-            driverId == request.auth.uid
-            && incoming().uid == request.auth.uid
-            && incoming().createdBy == request.auth.uid
-            && incoming().approvalStatus == 'pending_review'
-            && incoming().isActive == false
-            && incoming().approvedBy == ''
-            && incoming().ratingCount == 0
-            && incoming().tripsCount == 0
-          )
-          || isStaffDriverManager()
-        );
+      allow create: if canCreateDriver(driverId, incoming());
 
       allow update: if isValidId(driverId)
         && isVerifiedUser()
         && incoming().id == existing().id
         && incoming().uid == existing().uid
         && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isStaffDriverManager()
-          || (
-            existing().uid == request.auth.uid
-            && existing().approvalStatus in ['pending_review', 'needs_completion']
-            && incoming().approvalStatus == 'pending_review'
-            && incoming().isActive == false
-            && incoming().driverCode == existing().driverCode
-            && incoming().approvedBy == existing().approvedBy
-            && incoming().approvedAt == existing().approvedAt
-            && incoming().ratingAvg == existing().ratingAvg
-            && incoming().ratingCount == existing().ratingCount
-            && incoming().tripsCount == existing().tripsCount
-          )
-          || (
+          (
             existing().uid == request.auth.uid
             && existing().approvalStatus == 'approved'
+            && incoming().availabilityStatus in ['available', 'busy', 'offline']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'availabilityStatus', 'routeAreaIds', 'routeSummary', 'whatsappPhone', 'vehiclePhotoData', 'updatedAt'
+              'availabilityStatus', 'updatedAt'
             ])
           )
           || (
             existing().uid == request.auth.uid
             && existing().approvalStatus == 'approved'
+            && incoming().availabilityStatus in ['available', 'busy', 'offline']
+            && incoming().tripsCount is number
             && incoming().tripsCount == existing().tripsCount + 1
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'availabilityStatus', 'tripsCount', 'updatedAt'
             ])
           )
           || (
-            existing().approvalStatus == 'approved'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'ratingAvg', 'ratingCount', 'lastRatedTripId', 'updatedAt'
-            ])
-            && 'lastRatedTripId' in incoming()
-            && isValidId(incoming().lastRatedTripId)
-            && !exists(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId))
-            && existsAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId))
-            && getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.passengerUid == request.auth.uid
-            && getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverId == driverId
-            && incoming().ratingCount == existing().ratingCount + 1
-            && incoming().ratingAvg >= 1
-            && incoming().ratingAvg <= 5
-            && incoming().ratingAvg * incoming().ratingCount >= (existing().ratingAvg * existing().ratingCount) + getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverStars - 0.1
-            && incoming().ratingAvg * incoming().ratingCount <= (existing().ratingAvg * existing().ratingCount) + getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverStars + 0.1
+            isValidDriver(incoming())
+            && incoming().createdAt == existing().createdAt
+            && (
+              isSuperAdmin()
+              || (
+                (hasModPermission('manage_drivers') || hasModPermission('approve_drivers'))
+                && 'addedByUid' in existing()
+                && existing().addedByUid == request.auth.uid
+                && !incoming().diff(existing()).affectedKeys().hasAny([
+                  'addedByUid', 'addedByName', 'addedByRole', 'addedAt',
+                  'defaultPrice', 'priceUpdatedAt', 'priceUpdatedBy', 'priceUpdatedByName'
+                ])
+                && (
+                  !('addedByPhone' in incoming().diff(existing()).affectedKeys())
+                  || !('addedByPhone' in existing())
+                  || existing().addedByPhone == ''
+                )
+              )
+              || (
+                existing().uid == request.auth.uid
+                && existing().approvalStatus in ['pending_review', 'needs_completion']
+                && incoming().approvalStatus == 'pending_review'
+                && incoming().isActive == false
+                && incoming().driverCode == existing().driverCode
+                && incoming().approvedBy == existing().approvedBy
+                && incoming().approvedAt == existing().approvedAt
+                && incoming().ratingAvg == existing().ratingAvg
+                && incoming().ratingCount == existing().ratingCount
+                && incoming().tripsCount == existing().tripsCount
+                && !incoming().diff(existing()).affectedKeys().hasAny([
+                  'addedByUid', 'addedByName', 'addedByPhone', 'addedByRole', 'addedAt',
+                  'defaultPrice', 'priceUpdatedAt', 'priceUpdatedBy', 'priceUpdatedByName',
+                  'subscriptionStatus', 'isVisibleOnMap', 'bookingEnabled',
+                  'trialStartAt', 'trialEndAt', 'monthlyFeeAmount', 'currency',
+                  'billingCycleDays', 'currentPeriodStartAt', 'currentPeriodEndAt',
+                  'nextDueAt', 'reminderDaysBefore', 'reminderSentAt',
+                  'lastPaidAt', 'lastPaidAmount', 'lastPaidByUid', 'lastPaidByRole',
+                  'convertedToOfficialAt', 'convertedByUid',
+                  'suspendedAt', 'suspendedByUid', 'suspensionReason'
+                ])
+              )
+              || (
+                existing().uid == request.auth.uid
+                && existing().approvalStatus == 'approved'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'availabilityStatus', 'routeAreaIds', 'routeSummary', 'whatsappPhone',
+                  'vehiclePhotoData', 'vehiclePhotoKey',
+                  'defaultPrice', 'priceUpdatedAt', 'priceUpdatedBy', 'priceUpdatedByName',
+                  'updatedAt'
+                ])
+                && (!('vehiclePhotoKey' in incoming()) || isValidR2Key(incoming().vehiclePhotoKey))
+                && (!('defaultPrice' in incoming().diff(existing()).affectedKeys()) || (
+                  incoming().defaultPrice is int
+                  && incoming().defaultPrice >= 1
+                  && incoming().defaultPrice <= 1000000
+                  && incoming().priceUpdatedBy == request.auth.uid
+                  && incoming().priceUpdatedAt is string
+                  && incoming().priceUpdatedAt.size() <= 40
+                  && incoming().priceUpdatedByName is string
+                  && incoming().priceUpdatedByName.size() <= 100
+                ))
+              )
+              || (
+                existing().uid == request.auth.uid
+                && existing().approvalStatus == 'approved'
+                && incoming().tripsCount == existing().tripsCount + 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'availabilityStatus', 'tripsCount', 'updatedAt'
+                ])
+              )
+              || (
+                existing().approvalStatus == 'approved'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'ratingAvg', 'ratingCount', 'lastRatedTripId', 'updatedAt'
+                ])
+                && 'lastRatedTripId' in incoming()
+                && isValidId(incoming().lastRatedTripId)
+                && !exists(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId))
+                && existsAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId))
+                && getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.passengerUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverId == driverId
+                && incoming().ratingCount == existing().ratingCount + 1
+                && incoming().ratingAvg >= 1
+                && incoming().ratingAvg <= 5
+                && incoming().ratingAvg * incoming().ratingCount >= (existing().ratingAvg * existing().ratingCount) + getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverStars - 0.1
+                && incoming().ratingAvg * incoming().ratingCount <= (existing().ratingAvg * existing().ratingCount) + getAfter(/databases/$(database)/documents/ratings/$(incoming().lastRatedTripId)).data.driverStars + 0.1
+              )
+            )
           )
         );
 
-      allow delete: if isValidId(driverId) && isStaffDriverManager();
+      allow delete: if isValidId(driverId) && (
+        isSuperAdmin()
+        || (
+          isStaffDriverManager()
+          && 'addedByUid' in existing()
+          && existing().addedByUid == request.auth.uid
+        )
+      );
+    }
+
+    function isValidSubscriptionPayment(data) {
+      return data.keys().hasAll([
+          'id', 'driverId', 'driverUid', 'driverName', 'driverCode',
+          'addedByUid', 'paymentType', 'amount', 'currency', 'billingCycleDays',
+          'periodStartAt', 'periodEndAt', 'note', 'recordedByUid',
+          'recordedByName', 'recordedByRole', 'paidAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'driverId', 'driverUid', 'driverName', 'driverCode',
+          'addedByUid', 'paymentType', 'amount', 'currency', 'billingCycleDays',
+          'periodStartAt', 'periodEndAt', 'note', 'recordedByUid',
+          'recordedByName', 'recordedByRole', 'paidAt', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.driverId)
+        && isValidId(data.driverUid)
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 100
+        && data.driverCode is string && data.driverCode.size() >= 3 && data.driverCode.size() <= 24
+        && (data.addedByUid == '' || isValidId(data.addedByUid))
+        && data.paymentType in ['official_activation', 'renewal', 'adjustment']
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12
+        && data.billingCycleDays is int && data.billingCycleDays >= 1 && data.billingCycleDays <= 366
+        && data.periodStartAt is string && data.periodStartAt.size() <= 40
+        && data.periodEndAt is string && data.periodEndAt.size() <= 40
+        && data.note is string && data.note.size() <= 300
+        && isValidId(data.recordedByUid)
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 100
+        && data.recordedByRole in ['admin', 'supervisor']
+        && data.paidAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    // Append-only monthly subscription payment ledger
+    match /subscription_payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerifiedUser() && (
+        isSuperAdmin()
+        || existing().driverUid == request.auth.uid
+        || (isStaffDriverManager() && existing().addedByUid == request.auth.uid)
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin()
+        || resource.data.driverUid == request.auth.uid
+        || (isStaffDriverManager() && resource.data.addedByUid == request.auth.uid)
+      );
+      allow create: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidSubscriptionPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().paidAt == request.time
+        && incoming().createdAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isStaffDriverManager()
+            && incoming().recordedByRole == 'supervisor'
+            && incoming().addedByUid == request.auth.uid
+            && exists(/databases/$(database)/documents/drivers/$(incoming().driverId))
+            && 'addedByUid' in get(/databases/$(database)/documents/drivers/$(incoming().driverId)).data
+            && get(/databases/$(database)/documents/drivers/$(incoming().driverId)).data.addedByUid == request.auth.uid
+          )
+        );
+      allow update, delete: if false;
     }
 
     // Restricted KYC National ID Cards & OCR Records (NEVER accessible to passengers)
     match /driver_documents/{driverId} {
-      allow get: if isValidId(driverId) && (isOwner(driverId) || isStaffDriverManager());
-      allow list: if isStaffDriverManager();
+      allow get: if isValidId(driverId) && isVerifiedUser() && (
+        isSuperAdmin()
+        || isOwner(driverId)
+        || (resource != null && existing().uid == request.auth.uid)
+        || (
+          isStaffDriverManager()
+          && exists(/databases/$(database)/documents/drivers/$(driverId))
+          && 'addedByUid' in get(/databases/$(database)/documents/drivers/$(driverId)).data
+          && get(/databases/$(database)/documents/drivers/$(driverId)).data.addedByUid == request.auth.uid
+        )
+      );
+      allow list: if isSuperAdmin();
 
       allow create: if isValidId(driverId)
         && isVerifiedUser()
@@ -761,7 +1028,13 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isOwner(driverId) && incoming().uid == request.auth.uid)
-          || isStaffDriverManager()
+          || isSuperAdmin()
+          || (
+            isStaffDriverManager()
+            && existsAfter(/databases/$(database)/documents/drivers/$(driverId))
+            && 'addedByUid' in getAfter(/databases/$(database)/documents/drivers/$(driverId)).data
+            && getAfter(/databases/$(database)/documents/drivers/$(driverId)).data.addedByUid == request.auth.uid
+          )
         );
 
       allow update: if isValidId(driverId)
@@ -772,7 +1045,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isStaffDriverManager()
+          isSuperAdmin()
+          || (
+            isStaffDriverManager()
+            && exists(/databases/$(database)/documents/drivers/$(driverId))
+            && 'addedByUid' in get(/databases/$(database)/documents/drivers/$(driverId)).data
+            && get(/databases/$(database)/documents/drivers/$(driverId)).data.addedByUid == request.auth.uid
+          )
           || (
             isOwner(driverId)
             && (
@@ -782,7 +1061,15 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(driverId) && isStaffDriverManager();
+      allow delete: if isValidId(driverId) && (
+        isSuperAdmin()
+        || (
+          isStaffDriverManager()
+          && exists(/databases/$(database)/documents/drivers/$(driverId))
+          && 'addedByUid' in get(/databases/$(database)/documents/drivers/$(driverId)).data
+          && get(/databases/$(database)/documents/drivers/$(driverId)).data.addedByUid == request.auth.uid
+        )
+      );
     }
 
     function isValidDriverLocation(data) {
@@ -1599,6 +1886,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChatAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['id', 'kind', 'mediaDataUrl', 'mediaMimeType'])
+        && att.keys().hasOnly([
+          'id', 'kind', 'mediaDataUrl', 'mediaKey', 'storageProvider',
+          'mediaMimeType', 'audioDurationSec'
+        ])
+        && att.id is string && att.id.size() >= 1 && att.id.size() <= 80
+        && att.kind in ['image', 'audio']
+        && att.mediaDataUrl is string && att.mediaDataUrl.size() <= 200000
+        && (!('mediaKey' in att) || isValidR2Key(att.mediaKey))
+        && (!('storageProvider' in att) || att.storageProvider in ['firestore', 'r2', 'b2'])
+        && att.mediaMimeType is string && att.mediaMimeType.size() <= 60
+        && (!('audioDurationSec' in att) || (att.audioDurationSec is int && att.audioDurationSec >= 0 && att.audioDurationSec <= 180));
+    }
+
+    function isValidChatAttachmentsList(items) {
+      return items is list
+        && items.size() <= 6
+        && (items.size() < 1 || isValidChatAttachment(items[0]))
+        && (items.size() < 2 || isValidChatAttachment(items[1]))
+        && (items.size() < 3 || isValidChatAttachment(items[2]))
+        && (items.size() < 4 || isValidChatAttachment(items[3]))
+        && (items.size() < 5 || isValidChatAttachment(items[4]))
+        && (items.size() < 6 || isValidChatAttachment(items[5]));
+    }
+
     function isValidChatMessage(data) {
       return data.keys().hasAll([
           'id', 'conversationId', 'senderUid', 'senderName', 'recipientUid',
@@ -1607,7 +1921,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'conversationId', 'senderUid', 'senderName', 'recipientUid',
-          'type', 'body', 'mediaDataUrl', 'mediaMimeType', 'audioDurationSec',
+          'type', 'body', 'mediaDataUrl', 'mediaKey', 'storageProvider',
+          'mediaMimeType', 'audioDurationSec', 'attachments',
           'status', 'deliveredAt', 'readAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -1618,8 +1933,11 @@ service cloud.firestore {
         && data.type in ['text', 'image', 'audio']
         && data.body is string && data.body.size() <= 2000
         && data.mediaDataUrl is string && data.mediaDataUrl.size() <= 300000
+        && (!('mediaKey' in data) || isValidR2Key(data.mediaKey))
+        && (!('storageProvider' in data) || data.storageProvider in ['firestore', 'r2', 'b2'])
         && data.mediaMimeType is string && data.mediaMimeType.size() <= 60
         && data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 180
+        && (!('attachments' in data) || isValidChatAttachmentsList(data.attachments))
         && data.status in ['sent', 'delivered', 'read']
         && data.deliveredAt is string && data.deliveredAt.size() <= 40
         && data.readAt is string && data.readAt.size() <= 40
@@ -1660,11 +1978,22 @@ service cloud.firestore {
         && incoming().driverUid == existing().driverUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && request.auth.uid in existing().participantUids
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'tripId', 'lastMessagePreview', 'lastMessageType', 'lastSenderUid',
-          'lastMessageAt', 'unreadByPassenger', 'unreadByDriver', 'isReported', 'updatedAt'
-        ]);
+        && (
+          (
+            request.auth.uid in existing().participantUids
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'tripId', 'lastMessagePreview', 'lastMessageType', 'lastSenderUid',
+              'lastMessageAt', 'unreadByPassenger', 'unreadByDriver', 'isReported', 'updatedAt'
+            ])
+          )
+          || (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessagePreview', 'lastMessageType', 'lastSenderUid',
+              'lastMessageAt', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if false;
 
@@ -1722,13 +2051,41 @@ service cloud.firestore {
           && incoming().recipientUid == existing().recipientUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && existing().recipientUid == request.auth.uid
-          && incoming().status in ['delivered', 'read']
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'deliveredAt', 'readAt', 'updatedAt'
-          ]);
+          && (
+            (
+              existing().recipientUid == request.auth.uid
+              && incoming().status in ['delivered', 'read']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'deliveredAt', 'readAt', 'updatedAt'
+              ])
+            )
+            || (
+              (existing().senderUid == request.auth.uid || isSuperAdmin())
+              && isValidChatMessage(incoming())
+              && incoming().senderName == existing().senderName
+              && incoming().body == existing().body
+              && incoming().status == existing().status
+              && incoming().deliveredAt == existing().deliveredAt
+              && incoming().readAt == existing().readAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'type', 'mediaDataUrl', 'mediaKey', 'storageProvider',
+                'mediaMimeType', 'audioDurationSec', 'attachments', 'updatedAt'
+              ])
+            )
+          );
 
-        allow delete: if false;
+        allow delete: if isValidId(conversationId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && (
+            isSuperAdmin()
+            || (
+              resource != null
+              && resource.data.senderUid == request.auth.uid
+              && exists(/databases/$(database)/documents/conversations/$(conversationId))
+              && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids
+            )
+          );
       }
     }
 
@@ -1988,6 +2345,312 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(complaintId) && isSuperAdmin();
+    }
+
+    // --- Centralized Media Upload / Download Permissions Control ---
+
+    function isValidRoleMediaPolicy(rp) {
+      return rp is map
+        && rp.keys().hasAll(['uploadMode', 'downloadMode'])
+        && rp.keys().hasOnly(['uploadMode', 'downloadMode'])
+        && rp.uploadMode in ['inherit', 'allow', 'deny']
+        && rp.downloadMode in ['inherit', 'allow', 'deny'];
+    }
+
+    function isValidMediaPolicy(data) {
+      return data.keys().hasAll([
+          'id', 'globalAllowUpload', 'globalAllowDownload',
+          'rolePolicies', 'exemptDriverPersonalPhotoUpload',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'globalAllowUpload', 'globalAllowDownload',
+          'rolePolicies', 'exemptDriverPersonalPhotoUpload',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.globalAllowUpload is bool
+        && data.globalAllowDownload is bool
+        && data.exemptDriverPersonalPhotoUpload == true
+        && data.rolePolicies is map
+        && data.rolePolicies.keys().hasAll(['super_admin', 'moderator', 'driver', 'passenger'])
+        && data.rolePolicies.keys().hasOnly(['super_admin', 'moderator', 'driver', 'passenger'])
+        && isValidRoleMediaPolicy(data.rolePolicies.super_admin)
+        && isValidRoleMediaPolicy(data.rolePolicies.moderator)
+        && isValidRoleMediaPolicy(data.rolePolicies.driver)
+        && isValidRoleMediaPolicy(data.rolePolicies.passenger)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaUserOverride(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'role', 'uploadMode', 'downloadMode',
+          'note', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'role', 'uploadMode', 'downloadMode',
+          'note', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.role in ['super_admin', 'moderator', 'driver', 'passenger']
+        && data.uploadMode in ['inherit', 'allow', 'deny']
+        && data.downloadMode in ['inherit', 'allow', 'deny']
+        && data.note is string && data.note.size() <= 250
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    match /media_policies/{policyId} {
+      allow get: if isValidId(policyId) && isSignedIn();
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(policyId)
+        && isSuperAdmin()
+        && isValidMediaPolicy(incoming())
+        && incoming().id == policyId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /media_user_overrides/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidMediaUserOverride(incoming())
+        && incoming().uid == userId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // --- Isolated Rules: Shared Route («على خط السير») ---
+    function isSharedRouteStatusValid(st) {
+      return st in [
+        'request_open', 'awaiting_driver', 'published', 'collecting_passengers',
+        'minimum_reached', 'full', 'ready_to_depart', 'approaching_pickup',
+        'boarding', 'in_transit', 'completed', 'cancelled'
+      ];
+    }
+
+    function isSharedRouteParticipantDoc(routeId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/shared_routes/$(routeId))
+        && (
+          request.auth.uid in get(/databases/$(database)/documents/shared_routes/$(routeId)).data.participantUids
+          || get(/databases/$(database)/documents/shared_routes/$(routeId)).data.driverUid == request.auth.uid
+          || get(/databases/$(database)/documents/shared_routes/$(routeId)).data.createdByUid == request.auth.uid
+        );
+    }
+
+    function isSharedRouteDriverDoc(routeId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/shared_routes/$(routeId))
+        && get(/databases/$(database)/documents/shared_routes/$(routeId)).data.driverUid == request.auth.uid;
+    }
+
+    function isValidSharedRouteCreate(data, routeId) {
+      return data.id == routeId
+        && data.originMode in ['passenger_request', 'driver_route']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.originAreaName is string && data.originAreaName.size() <= 80
+        && data.destinationAreaName is string && data.destinationAreaName.size() <= 80
+        && data.pickupPointName is string && data.pickupPointName.size() <= 160
+        && data.waypointsSummary is string && data.waypointsSummary.size() <= 260
+        && data.notes is string && data.notes.size() <= 420
+        && data.createdByUid == request.auth.uid
+        && data.participantUids is list && data.participantUids.size() <= 60
+        && request.auth.uid in data.participantUids
+        && isSharedRouteStatusValid(data.status)
+        && data.bookedSeatsCount is int && data.bookedSeatsCount == 0
+        && data.bookableSeatsCount is int && data.bookableSeatsCount >= 0 && data.bookableSeatsCount <= 40
+        && data.seatCapacity is int && data.seatCapacity >= 1 && data.seatCapacity <= 40
+        && data.minSeatsToDepart is int && data.minSeatsToDepart >= 1 && data.minSeatsToDepart <= 40
+        && data.seatStates is map
+        && data.seatHolders is map
+        && data.seatHolderNames is map
+        && data.trackingEnabled is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSharedRouteBooking(data, bookingId, routeId) {
+      return data.id == bookingId
+        && data.routeId == routeId
+        && data.passengerUid == bookingId
+        && data.passengerName is string && data.passengerName.size() >= 1 && data.passengerName.size() <= 100
+        && data.passengerPhone is string && data.passengerPhone.size() <= 24
+        && data.seatNumber is int && data.seatNumber >= 1 && data.seatNumber <= 40
+        && data.pickupNote is string && data.pickupNote.size() <= 220
+        && data.status in ['confirmed', 'cancelled_by_passenger', 'cancelled_by_driver', 'cancelled_by_admin']
+        && data.cancelReason is string && data.cancelReason.size() <= 320
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSharedRouteMessage(data, routeId) {
+      return data.routeId == routeId
+        && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.senderRole in ['driver', 'passenger', 'admin', 'system']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 620
+        && data.createdAt == request.time;
+    }
+
+    function isValidSharedRouteTracking(data, routeId, driverUid) {
+      return data.routeId == routeId
+        && data.driverUid == driverUid
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 50000
+        && data.sharingEnabled is bool
+        && data.phase in ['approaching_pickup', 'boarding', 'in_transit', 'stopped']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSharedRouteNotificationCreate(data) {
+      return data.routeId is string && isValidId(data.routeId)
+        && data.routeTitle is string && data.routeTitle.size() <= 140
+        && data.scope in ['individual', 'group']
+        && data.recipientUid is string && data.recipientUid.size() <= 128
+        && data.participantUids is list && data.participantUids.size() <= 80
+        && data.type in [
+          'booking_confirmed', 'booking_cancelled_by_passenger',
+          'route_cancelled_by_driver', 'route_cancelled_by_admin',
+          'driver_claimed_request', 'minimum_reached',
+          'status_updated', 'approaching_pickup', 'arrived_pickup'
+        ]
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.body is string && data.body.size() <= 600
+        && data.readByUids is list
+        && data.createdByUid == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    match /shared_routes/{routeId} {
+      allow get: if isValidId(routeId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+
+      allow create: if isValidId(routeId)
+        && isVerifiedUser()
+        && isValidSharedRouteCreate(incoming(), routeId)
+        && (
+          (incoming().originMode == 'passenger_request' && incoming().status == 'request_open' && incoming().driverUid == '')
+          || (incoming().originMode == 'driver_route' && incoming().status == 'published' && incoming().driverUid == request.auth.uid && isApprovedActiveDriver())
+        );
+
+      allow update: if isValidId(routeId)
+        && isVerifiedUser()
+        && isSharedRouteStatusValid(incoming().status)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().originMode == existing().originMode
+        && incoming().updatedAt == request.time
+        && incoming().bookedSeatsCount is int
+        && incoming().bookedSeatsCount >= 0
+        && incoming().bookedSeatsCount <= incoming().bookableSeatsCount
+        && (
+          isSuperAdmin()
+          || existing().driverUid == request.auth.uid
+          || (
+            existing().status in ['request_open', 'awaiting_driver']
+            && existing().driverUid == ''
+            && incoming().driverUid == request.auth.uid
+            && incoming().status == 'published'
+            && isApprovedActiveDriver()
+          )
+          || (
+            incoming().driverUid == existing().driverUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'seatStates', 'seatHolders', 'seatHolderNames',
+              'bookedSeatsCount', 'participantUids', 'status', 'updatedAt'
+            ])
+            && incoming().status in ['published', 'collecting_passengers', 'minimum_reached', 'full']
+          )
+        );
+
+      allow delete: if isValidId(routeId) && isSuperAdmin();
+
+      match /bookings/{bookingId} {
+        allow get: if isValidId(routeId) && isValidId(bookingId)
+          && isVerifiedUser()
+          && (
+            isOwner(bookingId)
+            || isSuperAdmin()
+            || isSharedRouteDriverDoc(routeId)
+          );
+        allow list: if isValidId(routeId)
+          && isVerifiedUser()
+          && (
+            isSuperAdmin()
+            || isSharedRouteDriverDoc(routeId)
+            || existing().passengerUid == request.auth.uid
+          );
+
+        allow create: if isValidId(routeId) && isValidId(bookingId)
+          && isOwner(bookingId)
+          && isVerifiedUser()
+          && isValidSharedRouteBooking(incoming(), bookingId, routeId)
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(routeId) && isValidId(bookingId)
+          && isVerifiedUser()
+          && isValidSharedRouteBooking(incoming(), bookingId, routeId)
+          && (
+            isOwner(bookingId)
+            || isSuperAdmin()
+            || isSharedRouteDriverDoc(routeId)
+          );
+
+        allow delete: if isValidId(routeId) && isValidId(bookingId) && isSuperAdmin();
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(routeId) && isValidId(messageId)
+          && (isSuperAdmin() || isSharedRouteParticipantDoc(routeId));
+        allow list: if isValidId(routeId)
+          && (isSuperAdmin() || isSharedRouteParticipantDoc(routeId));
+
+        allow create: if isValidId(routeId) && isValidId(messageId)
+          && (isSuperAdmin() || isSharedRouteParticipantDoc(routeId))
+          && isValidSharedRouteMessage(incoming(), routeId);
+
+        allow update, delete: if false;
+      }
+
+      match /tracking/{driverUid} {
+        allow get: if isValidId(routeId) && isValidId(driverUid)
+          && (isSuperAdmin() || isSharedRouteDriverDoc(routeId) || isSharedRouteParticipantDoc(routeId));
+        allow list: if isValidId(routeId)
+          && (isSuperAdmin() || isSharedRouteDriverDoc(routeId) || isSharedRouteParticipantDoc(routeId));
+
+        allow create, update: if isValidId(routeId) && isValidId(driverUid)
+          && isVerifiedUser()
+          && (isSuperAdmin() || (isOwner(driverUid) && isSharedRouteDriverDoc(routeId)))
+          && isValidSharedRouteTracking(incoming(), routeId, driverUid);
+
+        allow delete: if isValidId(routeId) && isValidId(driverUid) && isSuperAdmin();
+      }
+    }
+
+    match /shared_route_notifications/{notifId} {
+      allow get: if isValidId(notifId)
+        && isVerifiedUser()
+        && (isSuperAdmin() || request.auth.uid in existing().participantUids);
+      allow list: if isVerifiedUser()
+        && (isSuperAdmin() || request.auth.uid in existing().participantUids);
+
+      allow create: if isValidId(notifId)
+        && isVerifiedUser()
+        && isValidSharedRouteNotificationCreate(incoming());
+
+      allow update: if isValidId(notifId)
+        && isVerifiedUser()
+        && (isSuperAdmin() || request.auth.uid in existing().participantUids)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'participantUids']);
+
+      allow delete: if isValidId(notifId) && isSuperAdmin();
     }
   }
 }

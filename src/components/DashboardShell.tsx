@@ -339,14 +339,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               >
                 {isOnline ? 'متصل' : 'دون إنترنت'}
               </span>
-              {pendingCount > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-amber-600 dark:text-amber-400 font-semibold">
-                    معلّق: {pendingCount}
-                  </span>
-                </>
-              )}
             </div>
 
             <div ref={menuContainerRef} className="flex items-center gap-2 shrink-0 relative">

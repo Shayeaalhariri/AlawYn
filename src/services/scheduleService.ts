@@ -15,18 +15,32 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   cacheSchedulesList,
+  getCachedAppSettings,
   getCachedSchedulesList,
   setLastSyncTime,
 } from '../lib/offlineDb';
-import type {
-  DriverRecord,
-  TripRecord,
-  TripScheduleRecord,
-  UserProfile,
-  VehicleType,
+import {
+  HIDDEN_PRICE_LABEL_AR,
+  SHOW_PRICES_PUBLICLY,
+  type DriverRecord,
+  type TripRecord,
+  type TripScheduleRecord,
+  type UserProfile,
+  type VehicleType,
 } from '../types';
 import { createAppNotification, showLocalWebNotification } from './notificationService';
 import { normalizePhoneNumber, sanitizeString, writeAuditLog } from './userService';
+
+async function isPublicPriceVisible(): Promise<boolean> {
+  try {
+    const cached = await getCachedAppSettings();
+    return typeof cached?.showPricesPublicly === 'boolean'
+      ? cached.showPricesPublicly
+      : SHOW_PRICES_PUBLICLY;
+  } catch {
+    return SHOW_PRICES_PUBLICLY;
+  }
+}
 
 function generateScheduleCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -273,10 +287,13 @@ export async function createTripSchedule(
 
   const id = `sch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const scheduleCode = generateScheduleCode();
-  const passengerPhone = normalizePhoneNumber(passenger.phone) || '+967770000000';
+  const passengerPhone = normalizePhoneNumber(passenger.phone || '');
+  if (!passengerPhone || passengerPhone.length < 7) {
+    throw new Error('يرجى تحديث رقم هاتفك في الملف الشخصي قبل جدولة المشوار.');
+  }
   const driverPhone = input.preferredDriver
-    ? normalizePhoneNumber(input.preferredDriver.phone) || '+967770000000'
-    : '+967000000000';
+    ? normalizePhoneNumber(input.preferredDriver.phone || '')
+    : '';
 
   const record: Omit<TripScheduleRecord, 'createdAt' | 'updatedAt'> = {
     id,
@@ -406,7 +423,10 @@ export async function driverAcceptSchedule(
     0,
     Math.round(Number(proposedFareYer ?? schedule.estimatedFareYer) || schedule.estimatedFareYer)
   );
-  const driverPhone = normalizePhoneNumber(driverProfile.phone) || '+967770000000';
+  const driverPhone = normalizePhoneNumber(driverProfile.phone || driverUser.phone || '');
+  if (!driverPhone || driverPhone.length < 7) {
+    throw new Error('يرجى تحديث رقم هاتفك قبل قبول المشوار المجدول.');
+  }
 
   try {
     await updateDoc(doc(db, 'trip_schedules', schedule.id), {
@@ -433,6 +453,7 @@ export async function driverAcceptSchedule(
     status: 'driver_accepted',
   });
 
+  const pricesPublic = await isPublicPriceVisible();
   void createAppNotification({
     recipientUid: schedule.passengerUid,
     recipientRole: 'passenger',
@@ -440,9 +461,13 @@ export async function driverAcceptSchedule(
     senderName: driverProfile.fullName,
     type: 'schedule_accepted',
     title: `قبل السائق موعدك المجدول — ${schedule.scheduleCode}`,
-    body: `أكّد السائق ${driverProfile.fullName} (${driverProfile.driverCode}) التزامه بمشوارك بتاريخ ${new Date(
-      schedule.scheduledAt
-    ).toLocaleString('ar-YE')} بسعر ${cleanFare.toLocaleString('ar-YE')} ر.ي.`,
+    body: pricesPublic
+      ? `أكّد السائق ${driverProfile.fullName} (${driverProfile.driverCode}) التزامه بمشوارك بتاريخ ${new Date(
+          schedule.scheduledAt
+        ).toLocaleString('ar-YE')} بسعر ${cleanFare.toLocaleString('ar-YE')} ر.ي.`
+      : `أكّد السائق ${driverProfile.fullName} (${driverProfile.driverCode}) التزامه بمشوارك بتاريخ ${new Date(
+          schedule.scheduledAt
+        ).toLocaleString('ar-YE')} (${HIDDEN_PRICE_LABEL_AR}).`,
     targetSection: 'schedules',
     targetEntityId: schedule.id,
   });

@@ -28,10 +28,15 @@ import {
   formatFirestoreErrorMessageAr,
   googleProvider,
 } from '../lib/firebase';
+import { usePriceVisibility } from '../contexts/PriceVisibilityContext';
 import { useFirebaseAuthUser } from '../hooks/useFirebaseAuthUser';
 import { sanitizeTelHref, sanitizeWhatsAppHref } from '../lib/sanitize';
 import { formatRelativeAgeArabic } from '../services/busLocationService';
-import { toggleDriverAvailability } from '../services/driverService';
+import {
+  toggleDriverAvailability,
+  updateDriverDefaultPrice,
+  validateDriverDefaultPrice,
+} from '../services/driverService';
 import {
   driverAcceptTripRequest,
   driverRejectTripRequest,
@@ -50,7 +55,9 @@ import {
   subscribeMySubmittedRatings,
 } from '../services/ratingService';
 import {
+  APP_CURRENCY_LABEL_AR,
   DRIVER_AVAILABILITY_LABELS,
+  HIDDEN_PRICE_LABEL_AR,
   type DriverAvailabilityStatus,
   type DriverRecord,
   TRIP_REQUEST_STATUS_LABELS,
@@ -61,7 +68,13 @@ import {
   type UserProfile,
   VEHICLE_TYPE_LABELS,
 } from '../types';
+import { DriverAvailabilityControl } from './DriverAvailabilityControl';
+import { DriverDefaultPriceCard } from './DriverDefaultPriceCard';
 import { TripRatingModal } from './TripRatingModal';
+import {
+  type DriverAvailabilitySchedule,
+  saveLocalDriverSchedule,
+} from '../utils/driverAvailability';
 
 interface TripsCenterViewProps {
   profile: UserProfile;
@@ -118,8 +131,11 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingAvail, setTogglingAvail] = useState(false);
 
+  const { canViewAllPrices } = usePriceVisibility();
+
   // Driver inline response controls keyed by requestId
   const [fareDrafts, setFareDrafts] = useState<Record<string, string>>({});
+  const [saveAsDefaultByReq, setSaveAsDefaultByReq] = useState<Record<string, boolean>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [rejectDrafts, setRejectDrafts] = useState<Record<string, string>>({});
   const [rejectOpenId, setRejectOpenId] = useState<string | null>(null);
@@ -203,17 +219,33 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
     }
   }, [activeTab, isStaffViewer, isFirebaseAuthenticated]);
 
-  const handleAvailabilityChange = async (status: DriverAvailabilityStatus) => {
+  const handleAvailabilityChange = async (
+    status: DriverAvailabilityStatus,
+    schedule?: DriverAvailabilitySchedule
+  ) => {
     if (!myDriverRecord) return;
     setTogglingAvail(true);
     setErrorMsg(null);
+    if (schedule) {
+      saveLocalDriverSchedule(myDriverRecord.id, schedule);
+    }
     try {
       const updated = await toggleDriverAvailability(myDriverRecord, status);
-      onDriverUpdated?.(updated);
+      const enriched: DriverRecord = schedule
+        ? {
+            ...updated,
+            is24Hours: schedule.is24Hours,
+            availabilityMode: schedule.availabilityMode,
+            availableFrom: schedule.availableFrom,
+            availableTo: schedule.availableTo,
+          }
+        : updated;
+      onDriverUpdated?.(enriched);
+      const statusLabel = status === 'offline' ? 'غير متاح' : DRIVER_AVAILABILITY_LABELS[status];
       setSuccessMsg(
         !isOnline || !isFirebaseAuthenticated
-          ? `تم حفظ حالتك (${DRIVER_AVAILABILITY_LABELS[status]}) محلياً وستُزامَن تلقائياً عند عودة الاتصال.`
-          : `تم تحديث حالتك التشغيلية إلى: ${DRIVER_AVAILABILITY_LABELS[status]}`
+          ? `تم حفظ حالتك (${statusLabel}) محلياً وستُزامَن تلقائياً عند عودة الاتصال.`
+          : `تم تحديث حالتك التشغيلية إلى: ${statusLabel}`
       );
     } catch (err) {
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر تحديث حالة التوفر.'));
@@ -227,11 +259,33 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const proposed = Number(fareDrafts[req.id] ?? req.estimatedFareYer) || req.estimatedFareYer;
+      const defaultOrEst =
+        myDriverRecord?.defaultPrice && myDriverRecord.defaultPrice > 0
+          ? myDriverRecord.defaultPrice
+          : req.estimatedFareYer;
+      const rawFare = fareDrafts[req.id] ?? String(defaultOrEst);
+      const check = validateDriverDefaultPrice(rawFare);
+      if (!check.valid) {
+        setErrorMsg(check.error || 'يرجى إدخال سعر صحيح وموجب.');
+        return;
+      }
+      const proposed = check.value;
       const note = noteDrafts[req.id] || '';
       await driverAcceptTripRequest(profile, req, proposed, note);
+
+      // Persist as driver's default price when checked (enabled by default)
+      const shouldSaveDefault = saveAsDefaultByReq[req.id] !== false;
+      if (shouldSaveDefault && myDriverRecord && proposed !== myDriverRecord.defaultPrice) {
+        try {
+          const updatedDriver = await updateDriverDefaultPrice(profile, myDriverRecord, proposed);
+          onDriverUpdated?.(updatedDriver);
+        } catch {
+          // Non-blocking if default price save fails after request acceptance
+        }
+      }
+
       setSuccessMsg(
-        `تم إرسال موافقتك على طلب ${req.passengerName}. بانتظار التأكيد النهائي من الراكب.`
+        `تم إرسال موافقتك على طلب ${req.passengerName} بسعر ${proposed.toLocaleString('en-US')} ${APP_CURRENCY_LABEL_AR}. بانتظار التأكيد النهائي من الراكب.`
       );
     } catch (err) {
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر قبول الطلب.'));
@@ -462,9 +516,15 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
             <div className={`text-xs font-extrabold ${statusTextColor}`}>
               {TRIP_STATUS_LABELS[trip.status]}
             </div>
-            <div className="text-sm font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
-              {trip.fareYer.toLocaleString('en-US')} ر.ي
-            </div>
+            {rolePerspective === 'driver' || canViewAllPrices ? (
+              <div className="text-sm font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
+                {trip.fareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+              </div>
+            ) : (
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {HIDDEN_PRICE_LABEL_AR}
+              </div>
+            )}
           </div>
         </div>
 
@@ -816,39 +876,25 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
       {/* TAB 1: DRIVER OPERATIONAL PANEL */}
       {activeTab === 'driver' && isApprovedDriver && myDriverRecord && (
         <div className="space-y-4">
-          {/* Quick Availability & Stats Strip */}
-          <div className="rounded-2xl border border-teal-700/30 bg-teal-50/40 dark:bg-teal-950/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-teal-900 dark:text-teal-300 font-mono-tabular">
-                {myDriverRecord.driverCode} · {VEHICLE_TYPE_LABELS[myDriverRecord.vehicleType]} ({myDriverRecord.plateNumber})
-              </div>
-              <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                حالة التوفر الحالية: {DRIVER_AVAILABILITY_LABELS[myDriverRecord.availabilityStatus]} · إجمالي المنجز: {myDriverRecord.tripsCount} مشوار
-              </div>
-            </div>
+          {/* Quick Availability Schedule & Stats Strip */}
+          <DriverAvailabilityControl
+            driver={myDriverRecord}
+            busy={togglingAvail}
+            onStatusChange={handleAvailabilityChange}
+            onScheduleSaved={(nextDrv, msg) => {
+              onDriverUpdated?.(nextDrv);
+              setSuccessMsg(msg);
+            }}
+            onError={(msg) => setErrorMsg(msg)}
+          />
 
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {(['available', 'busy', 'offline'] as DriverAvailabilityStatus[]).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  disabled={togglingAvail}
-                  onClick={() => handleAvailabilityChange(st)}
-                  className={`min-h-[38px] rounded-xl px-3.5 py-2 font-bold transition-colors disabled:opacity-50 ${
-                    myDriverRecord.availabilityStatus === st
-                      ? st === 'available'
-                        ? 'bg-emerald-700 text-white'
-                        : st === 'busy'
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-slate-700 text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {DRIVER_AVAILABILITY_LABELS[st]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <DriverDefaultPriceCard
+            actor={profile}
+            driver={myDriverRecord}
+            isOnline={isOnline}
+            onDriverUpdated={(drv) => onDriverUpdated?.(drv)}
+            compact
+          />
 
           {/* Driver Active Trips */}
           {activeDriverTrips.length > 0 && (
@@ -911,17 +957,41 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                         <div className="sm:col-span-4">
                           <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
-                            الأجرة المقترحة (ر.ي)
+                            سعر الرحلة المقترح ({APP_CURRENCY_LABEL_AR})
                           </label>
                           <input
                             type="number"
-                            min={0}
-                            value={fareDrafts[req.id] ?? String(req.estimatedFareYer)}
+                            inputMode="numeric"
+                            min={1}
+                            max={1000000}
+                            step={1}
+                            value={
+                              fareDrafts[req.id] ??
+                              String(
+                                myDriverRecord?.defaultPrice && myDriverRecord.defaultPrice > 0
+                                  ? myDriverRecord.defaultPrice
+                                  : req.estimatedFareYer
+                              )
+                            }
                             onChange={(e) =>
                               setFareDrafts((p) => ({ ...p, [req.id]: e.target.value }))
                             }
-                            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 font-mono-tabular"
+                            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 font-mono-tabular font-bold"
                           />
+                          <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-400 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={saveAsDefaultByReq[req.id] !== false}
+                              onChange={(e) =>
+                                setSaveAsDefaultByReq((p) => ({
+                                  ...p,
+                                  [req.id]: e.target.checked,
+                                }))
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                            />
+                            <span>حفظ كسعر افتراضي للباص</span>
+                          </label>
                         </div>
                         <div className="sm:col-span-8">
                           <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
@@ -1106,16 +1176,24 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                       </div>
 
                       <div className="text-left shrink-0">
-                        <div className="text-[11px] text-slate-500">
-                          {isAccepted ? 'السعر المتفق عليه من السائق' : 'التسعيرة المبدئية'}
-                        </div>
-                        <div className="text-base font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
-                          {(isAccepted && req.proposedFareYer > 0
-                            ? req.proposedFareYer
-                            : req.estimatedFareYer
-                          ).toLocaleString('en-US')}{' '}
-                          ر.ي
-                        </div>
+                        {canViewAllPrices ? (
+                          <>
+                            <div className="text-[11px] text-slate-500">
+                              {isAccepted ? 'السعر المتفق عليه من السائق' : 'التسعيرة المبدئية'}
+                            </div>
+                            <div className="text-base font-extrabold text-teal-800 dark:text-teal-300 font-mono-tabular">
+                              {(isAccepted && req.proposedFareYer > 0
+                                ? req.proposedFareYer
+                                : req.estimatedFareYer
+                              ).toLocaleString('en-US')}{' '}
+                              {APP_CURRENCY_LABEL_AR}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                            {HIDDEN_PRICE_LABEL_AR}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1224,9 +1302,15 @@ export const TripsCenterView: React.FC<TripsCenterViewProps> = ({
                       {req.cancelledReason ? ` — ${req.cancelledReason}` : ''}
                     </div>
                   </div>
-                  <div className="font-mono-tabular font-bold text-slate-700 dark:text-slate-300">
-                    {req.estimatedFareYer.toLocaleString('en-US')} ر.ي
-                  </div>
+                  {req.driverUid === profile.uid || canViewAllPrices ? (
+                    <div className="font-mono-tabular font-bold text-slate-700 dark:text-slate-300">
+                      {req.estimatedFareYer.toLocaleString('en-US')} {APP_CURRENCY_LABEL_AR}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {HIDDEN_PRICE_LABEL_AR}
+                    </div>
+                  )}
                 </div>
               ))}
             </>

@@ -4,24 +4,37 @@ import {
   ArrowRight,
   Check,
   CheckCheck,
+  Copy,
+  Download,
   Flag,
   Image as ImageIcon,
   Loader2,
   MessageCircle,
   Mic,
+  MoreVertical,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShieldAlert,
   Square,
+  Trash2,
+  Undo2,
   UserPlus,
   Volume2,
   X,
 } from 'lucide-react';
+import { useMediaPolicy } from '../contexts/MediaPolicyContext';
 import {
   blobToBoundedAudioDataUrl,
+  canActorDeleteChatMessage,
   compressChatImageFile,
+  deleteChatMessage,
+  deleteChatMessageAttachment,
+  fetchAllConversationMessages,
   fetchChatReportsForModeration,
+  formatFullChatTranscript,
+  getMessageAttachments,
   markConversationMessagesRead,
   reviewChatReport,
   sendChatMessage,
@@ -29,7 +42,16 @@ import {
   subscribeConversationMessages,
 } from '../services/chatService';
 import {
+  resolveActiveStorageKind,
+  triggerProtectedMediaDownload,
+  uploadImageToActiveStorage,
+} from '../services/mediaStorage';
+import { type R2UploadProgressState } from '../services/r2MediaService';
+import {
   CHAT_REPORT_STATUS_LABELS,
+  MEDIA_DOWNLOAD_DISABLED_MSG_AR,
+  MEDIA_UPLOAD_DISABLED_MSG_AR,
+  type ChatMessageAttachment,
   type ChatMessageRecord,
   type ChatReportRecord,
   type ChatReportStatus,
@@ -38,6 +60,7 @@ import {
   type UserProfile,
   VEHICLE_TYPE_LABELS,
 } from '../types';
+import { SecureMediaImage } from './SecureMediaImage';
 
 interface ChatCenterViewProps {
   user: UserProfile;
@@ -112,6 +135,8 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   drivers = [],
   onStartConversationWithDriver,
 }) => {
+  const { policy: mediaPolicy } = useMediaPolicy();
+  const [downloadingLightbox, setDownloadingLightbox] = useState(false);
   const [subTab, setSubTab] = useState<'chats' | 'reports'>('chats');
   const [searchTerm, setSearchTerm] = useState('');
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
@@ -131,7 +156,44 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
-  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+  const [lightboxMedia, setLightboxMedia] = useState<{
+    message?: ChatMessageRecord;
+    attachmentId?: string;
+    legacySrc?: string;
+    r2Key?: string;
+    storageProvider?: 'firestore' | 'r2' | 'b2';
+  } | null>(null);
+  const [imageUploadStatus, setImageUploadStatus] = useState<R2UploadProgressState | null>(null);
+  const pendingImageFileRef = useRef<File | null>(null);
+
+  const [openMenuMsgId, setOpenMenuMsgId] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    message: ChatMessageRecord;
+    attachment?: ChatMessageAttachment;
+  } | null>(null);
+  const [deletingNow, setDeletingNow] = useState(false);
+  const [copyingFullChat, setCopyingFullChat] = useState(false);
+  const [copiedFullChat, setCopiedFullChat] = useState(false);
+  const [transcriptModal, setTranscriptModal] = useState<{
+    title: string;
+    text: string;
+    messageCount: number;
+  } | null>(null);
+  const transcriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  interface PendingDeleteTask {
+    id: string;
+    conversation: ConversationRecord;
+    message: ChatMessageRecord;
+    mode: 'full' | 'attachment';
+    attachmentId?: string;
+    labelAr: string;
+  }
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTask | null>(null);
+  const pendingDeleteRef = useRef<PendingDeleteTask | null>(null);
+  const pendingDeleteTimerRef = useRef<number | null>(null);
+  const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const longPressTimerRef = useRef<number | null>(null);
 
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [driverSearch, setDriverSearch] = useState('');
@@ -155,6 +217,10 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
   );
   const activeConvRef = useRef<ConversationRecord | null>(activeConv);
   activeConvRef.current = activeConv;
+  const userRef = useRef<UserProfile>(user);
+  userRef.current = user;
+  const messagesRef = useRef<ChatMessageRecord[]>(messages);
+  messagesRef.current = messages;
 
   useEffect(() => {
     if (!activeConversationId && conversations.length > 0 && window.innerWidth >= 1024) {
@@ -206,15 +272,241 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     }
   }, [canReviewReports, subTab]);
 
+  const stopAudioPlayback = useCallback((messageId: string, attachmentId?: string) => {
+    const keysToStop: string[] = [];
+    audioElementsRef.current.forEach((_el, key) => {
+      if (attachmentId) {
+        if (key === `${messageId}:${attachmentId}`) keysToStop.push(key);
+      } else if (key === messageId || key.startsWith(`${messageId}:`)) {
+        keysToStop.push(key);
+      }
+    });
+    for (const key of keysToStop) {
+      const el = audioElementsRef.current.get(key);
+      if (el) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.removeAttribute('src');
+          el.load();
+        } catch {
+          // Ignore audio teardown errors
+        }
+        audioElementsRef.current.delete(key);
+      }
+    }
+  }, []);
+
+  const executePendingDelete = useCallback(
+    async (task: PendingDeleteTask) => {
+      if (pendingDeleteTimerRef.current) {
+        window.clearTimeout(pendingDeleteTimerRef.current);
+        pendingDeleteTimerRef.current = null;
+      }
+      pendingDeleteRef.current = null;
+      setPendingDelete(null);
+      setDeletingNow(true);
+      try {
+        const remaining = messages.filter((m) => m.id !== task.message.id);
+        if (task.mode === 'attachment' && task.attachmentId) {
+          await deleteChatMessageAttachment({
+            conversation: task.conversation,
+            actor: user,
+            message: task.message,
+            attachmentId: task.attachmentId,
+            remainingMessages: messages,
+          });
+        } else {
+          await deleteChatMessage({
+            conversation: task.conversation,
+            actor: user,
+            message: task.message,
+            remainingMessages: remaining,
+          });
+        }
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'تعذر إتمام عملية الحذف.',
+        });
+      } finally {
+        setDeletingNow(false);
+      }
+    },
+    [messages, user]
+  );
+
+  const cancelPendingDeleteUndo = useCallback(() => {
+    if (pendingDeleteTimerRef.current) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+    }
+    pendingDeleteRef.current = null;
+    setPendingDelete(null);
+    setFeedback({ type: 'success', text: 'تم التراجع عن الحذف واستعادة العنصر.' });
+  }, []);
+
+  const scheduleDeleteWithUndo = useCallback(
+    (params: { message: ChatMessageRecord; mode: 'full' | 'attachment'; attachment?: ChatMessageAttachment }) => {
+      if (!activeConv) return;
+      const { message, mode, attachment } = params;
+      if (!canActorDeleteChatMessage(user, message)) {
+        setFeedback({
+          type: 'error',
+          text: 'لا تملك صلاحية حذف هذا العنصر. الحذف متاح لصاحب الرسالة أو المشرف العام فقط.',
+        });
+        return;
+      }
+
+      // Immediately flush any previous queued delete so no confirmed delete is lost
+      if (pendingDeleteRef.current) {
+        void executePendingDelete(pendingDeleteRef.current);
+      }
+
+      // Immediately stop active audio playback if target is or contains audio
+      if (mode === 'attachment' && attachment) {
+        if (attachment.kind === 'audio') {
+          stopAudioPlayback(message.id, attachment.id);
+        }
+      } else if (
+        message.type === 'audio' ||
+        (Array.isArray(message.attachments) && message.attachments.some((a) => a.kind === 'audio'))
+      ) {
+        stopAudioPlayback(message.id);
+      }
+
+      if (lightboxMedia?.message?.id === message.id) {
+        if (mode === 'full' || !attachment || lightboxMedia.attachmentId === attachment.id) {
+          setLightboxMedia(null);
+        }
+      }
+
+      const labelAr =
+        mode === 'attachment' && attachment
+          ? attachment.kind === 'audio'
+            ? 'التسجيل الصوتي'
+            : 'الصورة المحددة'
+          : message.type === 'audio'
+          ? 'الرسالة الصوتية'
+          : message.type === 'image'
+          ? 'الصورة المرفقة'
+          : 'الرسالة النصية';
+
+      const task: PendingDeleteTask = {
+        id: `${message.id}_${Date.now()}`,
+        conversation: activeConv,
+        message,
+        mode,
+        attachmentId: attachment?.id,
+        labelAr,
+      };
+      pendingDeleteRef.current = task;
+      setPendingDelete(task);
+      setDeleteConfirm(null);
+      setOpenMenuMsgId(null);
+
+      pendingDeleteTimerRef.current = window.setTimeout(() => {
+        if (pendingDeleteRef.current?.id === task.id) {
+          void executePendingDelete(task);
+        }
+      }, 5000);
+    },
+    [activeConv, executePendingDelete, lightboxMedia, stopAudioPlayback, user]
+  );
+
+  useEffect(() => {
+    if (!openMenuMsgId) return;
+    const onDocClick = () => setOpenMenuMsgId(null);
+    window.addEventListener('click', onDocClick);
+    return () => window.removeEventListener('click', onDocClick);
+  }, [openMenuMsgId]);
+
+  useEffect(() => {
+    // Flush queued deletion when switching conversations
+    if (pendingDeleteRef.current && pendingDeleteRef.current.conversation.id !== activeConvId) {
+      void executePendingDelete(pendingDeleteRef.current);
+    }
+    setOpenMenuMsgId(null);
+    setDeleteConfirm(null);
+  }, [activeConvId, executePendingDelete]);
+
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+      if (pendingDeleteTimerRef.current) window.clearTimeout(pendingDeleteTimerRef.current);
+      if (pendingDeleteRef.current) {
+        const task = pendingDeleteRef.current;
+        pendingDeleteRef.current = null;
+        if (task.mode === 'attachment' && task.attachmentId) {
+          void deleteChatMessageAttachment({
+            conversation: task.conversation,
+            actor: userRef.current,
+            message: task.message,
+            attachmentId: task.attachmentId,
+            remainingMessages: messagesRef.current,
+          }).catch(() => {});
+        } else {
+          void deleteChatMessage({
+            conversation: task.conversation,
+            actor: userRef.current,
+            message: task.message,
+            remainingMessages: messagesRef.current.filter((m) => m.id !== task.message.id),
+          }).catch(() => {});
+        }
+      }
+      audioElementsRef.current.forEach((el) => {
+        try {
+          el.pause();
+          el.removeAttribute('src');
+        } catch {
+          // Ignore
+        }
+      });
+      audioElementsRef.current.clear();
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         cancelRecordingRef.current = true;
         mediaRecorderRef.current.stop();
       }
     };
   }, []);
+
+  const displayedMessages = useMemo(() => {
+    if (!pendingDelete) return messages;
+    return messages
+      .filter((m) => {
+        if (m.id !== pendingDelete.message.id) return true;
+        if (pendingDelete.mode === 'full') return false;
+        return true;
+      })
+      .map((m) => {
+        if (m.id !== pendingDelete.message.id || pendingDelete.mode !== 'attachment' || !pendingDelete.attachmentId) {
+          return m;
+        }
+        const atts = getMessageAttachments(m);
+        const remaining = atts.filter((a) => a.id !== pendingDelete.attachmentId);
+        if (Array.isArray(m.attachments) && m.attachments.length > 1) {
+          return {
+            ...m,
+            attachments: remaining,
+            type: remaining.some((a) => a.kind === 'image')
+              ? ('image' as const)
+              : remaining.some((a) => a.kind === 'audio')
+              ? ('audio' as const)
+              : ('text' as const),
+          };
+        }
+        // Single media with text caption -> preview as text only
+        return {
+          ...m,
+          type: 'text' as const,
+          mediaDataUrl: '',
+          mediaKey: undefined,
+          storageProvider: undefined,
+          attachments: undefined,
+        };
+      });
+  }, [messages, pendingDelete]);
 
   const handleScrollContainer = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -304,31 +596,166 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
     }
   };
 
-  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activeConv) return;
+  const uploadAndSendChatImage = async (file: File) => {
+    if (!activeConv) return;
+    if (!mediaPolicy.allowUpload) {
+      setImageUploadStatus({
+        phase: 'error',
+        progress: 0,
+        message: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      setFeedback({
+        type: 'error',
+        text: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      return;
+    }
+    setSending(true);
+    setFeedback(null);
+    pendingImageFileRef.current = file;
+    try {
+      const activeKind = await resolveActiveStorageKind();
+      if (activeKind !== 'none') {
+        const uploaded = await uploadImageToActiveStorage({
+          file,
+          category: 'chat-image',
+          ownerId: activeConv.id,
+          uploadContext: 'chat_image',
+          onStatus: setImageUploadStatus,
+        });
+        await sendChatMessage({
+          conversation: activeConv,
+          sender: user,
+          type: 'image',
+          body: textBody.trim(),
+          mediaDataUrl: '',
+          mediaKey: uploaded.key,
+          storageProvider: uploaded.storageProvider,
+          mediaMimeType: uploaded.mimeType,
+        });
+        pendingImageFileRef.current = null;
+        setImageUploadStatus(null);
+        setTextBody('');
+      } else {
+        setImageUploadStatus({
+          phase: 'compressing',
+          progress: 40,
+          message: 'جارٍ ضغط الصورة للإرسال…',
+        });
+        const compressed = await compressChatImageFile(file);
+        await sendChatMessage({
+          conversation: activeConv,
+          sender: user,
+          type: 'image',
+          body: textBody.trim(),
+          mediaDataUrl: compressed.dataUrl,
+          mediaMimeType: compressed.mimeType,
+        });
+        pendingImageFileRef.current = null;
+        setImageUploadStatus(null);
+        setTextBody('');
+        setFeedback({
+          type: 'success',
+          text: 'تم إرسال الصورة عبر التخزين الاحتياطي الحالي لعدم تفعيل Backblaze B2 أو Cloudflare R2 بعد.',
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر إرسال الصورة.';
+      setImageUploadStatus({
+        phase: 'error',
+        progress: 0,
+        message: msg,
+      });
+      setFeedback({
+        type: 'error',
+        text: msg,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const uploadAndSendMultipleChatImages = async (files: File[]) => {
+    if (!activeConv || files.length === 0) return;
+    if (!mediaPolicy.allowUpload) {
+      setImageUploadStatus({
+        phase: 'error',
+        progress: 0,
+        message: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      setFeedback({ type: 'error', text: MEDIA_UPLOAD_DISABLED_MSG_AR });
+      return;
+    }
+    const batch = files.slice(0, 6);
     setSending(true);
     setFeedback(null);
     try {
-      const compressed = await compressChatImageFile(file);
+      const activeKind = await resolveActiveStorageKind();
+      const uploadedAttachments: ChatMessageAttachment[] = [];
+      for (let i = 0; i < batch.length; i += 1) {
+        const f = batch[i];
+        setImageUploadStatus({
+          phase: 'uploading',
+          progress: Math.round(((i + 0.5) / batch.length) * 100),
+          message: `جارٍ رفع الصورة ${i + 1} من ${batch.length}…`,
+        });
+        if (activeKind !== 'none') {
+          const uploaded = await uploadImageToActiveStorage({
+            file: f,
+            category: 'chat-image',
+            ownerId: activeConv.id,
+            uploadContext: 'chat_image',
+          });
+          uploadedAttachments.push({
+            id: `img_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'image',
+            mediaDataUrl: '',
+            mediaKey: uploaded.key,
+            storageProvider: uploaded.storageProvider,
+            mediaMimeType: uploaded.mimeType,
+          });
+        } else {
+          const compressed = await compressChatImageFile(f);
+          if (compressed.dataUrl.length > 195_000) {
+            throw new Error(`الصورة رقم ${i + 1} كبيرة جداً للرفع المتعدد بدون تخزين سحابي.`);
+          }
+          uploadedAttachments.push({
+            id: `img_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'image',
+            mediaDataUrl: compressed.dataUrl,
+            mediaMimeType: compressed.mimeType,
+          });
+        }
+      }
       await sendChatMessage({
         conversation: activeConv,
         sender: user,
         type: 'image',
         body: textBody.trim(),
-        mediaDataUrl: compressed.dataUrl,
-        mediaMimeType: compressed.mimeType,
+        mediaDataUrl: '',
+        mediaMimeType: uploadedAttachments[0]?.mediaMimeType || 'image/webp',
+        attachments: uploadedAttachments,
       });
+      setImageUploadStatus(null);
       setTextBody('');
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'تعذر إرسال الصورة.',
-      });
+      const msg = err instanceof Error ? err.message : 'تعذر إرسال الصور.';
+      setImageUploadStatus({ phase: 'error', progress: 0, message: msg });
+      setFeedback({ type: 'error', text: msg });
     } finally {
       setSending(false);
     }
+  };
+
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (fileList.length === 0 || !activeConv) return;
+    if (fileList.length === 1) {
+      await uploadAndSendChatImage(fileList[0]);
+      return;
+    }
+    await uploadAndSendMultipleChatImages(fileList);
   };
 
   const stopVoiceRecording = (cancel = false) => {
@@ -766,18 +1193,95 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReportTargetMsg(null);
-                      setShowReportModal(true);
-                    }}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/80 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
-                  >
-                    <Flag className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">إبلاغ عن المحادثة</span>
-                    <span className="sm:hidden">إبلاغ</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={copyingFullChat}
+                      onClick={async () => {
+                        if (!activeConv) return;
+                        setCopyingFullChat(true);
+                        setFeedback(null);
+                        try {
+                          const allMsgs = await fetchAllConversationMessages(activeConv.id, displayedMessages);
+                          const transcript = formatFullChatTranscript(activeConv, allMsgs);
+
+                          let copied = false;
+                          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                            try {
+                              await navigator.clipboard.writeText(transcript);
+                              copied = true;
+                            } catch {
+                              copied = false;
+                            }
+                          }
+                          if (!copied) {
+                            try {
+                              const ta = document.createElement('textarea');
+                              ta.value = transcript;
+                              ta.setAttribute('readonly', '');
+                              ta.style.position = 'fixed';
+                              ta.style.opacity = '0';
+                              document.body.appendChild(ta);
+                              ta.select();
+                              copied = document.execCommand('copy');
+                              document.body.removeChild(ta);
+                            } catch {
+                              copied = false;
+                            }
+                          }
+
+                          if (copied) {
+                            setCopiedFullChat(true);
+                            window.setTimeout(() => setCopiedFullChat(false), 2500);
+                            setFeedback({
+                              type: 'success',
+                              text: `تم نسخ المحادثة كاملة بدون نقص (${allMsgs.length} رسالة — ${transcript.length.toLocaleString('ar-YE')} حرف).`,
+                            });
+                          } else {
+                            setTranscriptModal({
+                              title: `نسخة المحادثة الكاملة — ${counterpartName(activeConv)}`,
+                              text: transcript,
+                              messageCount: allMsgs.length,
+                            });
+                          }
+                        } catch (err) {
+                          setFeedback({
+                            type: 'error',
+                            text: err instanceof Error ? err.message : 'تعذر نسخ المحادثة كاملة.',
+                          });
+                        } finally {
+                          setCopyingFullChat(false);
+                        }
+                      }}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-teal-200 dark:border-teal-800 text-[#0B4F4A] dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                      title="نسخ المحادثة كاملة بدون نقص حرف واحد"
+                    >
+                      {copyingFullChat ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : copiedFullChat ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {copiedFullChat ? 'تم النسخ' : 'نسخ الدردشة كاملة'}
+                      </span>
+                      <span className="sm:hidden">{copiedFullChat ? 'نُسخت' : 'نسخ'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportTargetMsg(null);
+                        setShowReportModal(true);
+                      }}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/80 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                    >
+                      <Flag className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">إبلاغ عن المحادثة</span>
+                      <span className="sm:hidden">إبلاغ</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Messages Scroll Viewport */}
@@ -787,11 +1291,13 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                     onScroll={handleScrollContainer}
                     className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-2.5"
                   >
-                    {messages.length === 0 ? (
+                    {displayedMessages.length === 0 ? (
                       <div className="h-full flex flex-col items-center justify-center text-center py-8 px-4 space-y-4">
                         <div className="space-y-1 max-w-sm">
                           <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                            بداية محادثة جديدة مع {counterpartName(activeConv)}
+                            {messages.length > 0
+                              ? 'لا توجد رسائل معروضة في هذه المحادثة حالياً'
+                              : `بداية محادثة جديدة مع ${counterpartName(activeConv)}`}
                           </p>
                           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                             أرسل رسالة نصية أو صورة لموقع التجمع أو تسجيلاً صوتياً سريعاً.
@@ -812,9 +1318,15 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      messages.map((m, idx) => {
+                      displayedMessages.map((m, idx) => {
                         const isMine = m.senderUid === user.uid;
-                        const prev = idx > 0 ? messages[idx - 1] : null;
+                        const canDelete = canActorDeleteChatMessage(user, m);
+                        const atts = getMessageAttachments(m);
+                        const imageAtts = atts.filter((a) => a.kind === 'image');
+                        const audioAtts = atts.filter((a) => a.kind === 'audio');
+                        const hasTextBody = Boolean((m.body || '').trim());
+                        const isMultiPart = atts.length > 1 || (atts.length === 1 && hasTextBody);
+                        const prev = idx > 0 ? displayedMessages[idx - 1] : null;
                         const showDayHeading =
                           !prev || getDateGroupKey(prev.createdAt) !== getDateGroupKey(m.createdAt);
 
@@ -828,48 +1340,137 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                               </div>
                             )}
 
-                            <div className={`flex flex-col ${isMine ? 'items-start' : 'items-end'}`}>
+                            <div className={`group flex flex-col ${isMine ? 'items-start' : 'items-end'}`}>
                               <div
-                                className={`max-w-[84%] sm:max-w-[72%] lg:max-w-[66%] rounded-2xl px-3.5 py-2.5 space-y-1.5 border ${
+                                onTouchStart={() => {
+                                  if (!canDelete) return;
+                                  if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                                  longPressTimerRef.current = window.setTimeout(() => {
+                                    setOpenMenuMsgId(m.id);
+                                  }, 550);
+                                }}
+                                onTouchEnd={() => {
+                                  if (longPressTimerRef.current) {
+                                    window.clearTimeout(longPressTimerRef.current);
+                                    longPressTimerRef.current = null;
+                                  }
+                                }}
+                                onTouchMove={() => {
+                                  if (longPressTimerRef.current) {
+                                    window.clearTimeout(longPressTimerRef.current);
+                                    longPressTimerRef.current = null;
+                                  }
+                                }}
+                                className={`relative max-w-[86%] sm:max-w-[74%] lg:max-w-[66%] rounded-2xl px-3.5 py-2.5 space-y-1.5 border ${
                                   isMine
                                     ? 'bg-[#0B4F4A] text-white border-[#093e3a] rounded-tr-sm'
                                     : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-800 rounded-tl-sm'
                                 }`}
                               >
-                                {m.type === 'image' && m.mediaDataUrl && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setLightboxImageUrl(m.mediaDataUrl)}
-                                    className="block w-full overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                    title="عرض الصورة بالحجم الكامل"
+                                {/* Images (single or multi-image grid) */}
+                                {imageAtts.length > 0 && (
+                                  <div
+                                    className={
+                                      imageAtts.length > 1
+                                        ? 'grid grid-cols-2 gap-1.5'
+                                        : 'block'
+                                    }
                                   >
-                                    <img
-                                      src={m.mediaDataUrl}
-                                      alt="مرفق المحادثة"
-                                      referrerPolicy="no-referrer"
-                                      className="max-h-64 w-full object-cover rounded-xl bg-black/10"
-                                    />
-                                  </button>
-                                )}
-
-                                {m.type === 'audio' && m.mediaDataUrl && (
-                                  <div className="space-y-1.5 min-w-[190px] max-w-[260px]">
-                                    <div className="flex items-center justify-between gap-2 text-[11px] opacity-90">
-                                      <span className="flex items-center gap-1.5">
-                                        <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                                        <span>رسالة صوتية</span>
-                                      </span>
-                                      <span className="font-mono-tabular">
-                                        {formatDuration(m.audioDurationSec || 1)}
-                                      </span>
-                                    </div>
-                                    <audio
-                                      controls
-                                      src={m.mediaDataUrl}
-                                      className="w-full h-9"
-                                    />
+                                    {imageAtts.map((imgAtt) => (
+                                      <div key={imgAtt.id} className="relative overflow-hidden rounded-xl group/att">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setLightboxMedia({
+                                              message: m,
+                                              attachmentId: imgAtt.id,
+                                              legacySrc: imgAtt.mediaDataUrl,
+                                              r2Key: imgAtt.mediaKey,
+                                              storageProvider: imgAtt.storageProvider,
+                                            })
+                                          }
+                                          className="block w-full overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                          title="عرض الصورة بالحجم الكامل"
+                                        >
+                                          <SecureMediaImage
+                                            legacySrc={imgAtt.mediaDataUrl}
+                                            r2Key={imgAtt.mediaKey}
+                                            storageProvider={imgAtt.storageProvider}
+                                            alt="مرفق المحادثة"
+                                            className={
+                                              imageAtts.length > 1
+                                                ? 'h-32 sm:h-36 w-full object-cover rounded-xl bg-black/10'
+                                                : 'max-h-64 min-h-[120px] w-full object-cover rounded-xl bg-black/10'
+                                            }
+                                          />
+                                        </button>
+                                        {canDelete && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setDeleteConfirm({ message: m, attachment: imgAtt });
+                                            }}
+                                            aria-label="حذف هذه الصورة"
+                                            title="حذف هذه الصورة"
+                                            className="absolute top-1.5 left-1.5 min-h-[30px] min-w-[30px] rounded-full bg-black/65 hover:bg-rose-700 text-white flex items-center justify-center transition-colors shadow-sm"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
                                   </div>
                                 )}
+
+                                {/* Voice notes */}
+                                {audioAtts.map((audAtt) => {
+                                  const audioMapKey = `${m.id}:${audAtt.id}`;
+                                  return (
+                                    <div key={audAtt.id} className="space-y-1.5 min-w-[195px] max-w-[265px]">
+                                      <div className="flex items-center justify-between gap-2 text-[11px] opacity-90">
+                                        <span className="flex items-center gap-1.5">
+                                          <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                                          <span>رسالة صوتية</span>
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <span className="font-mono-tabular">
+                                            {formatDuration(audAtt.audioDurationSec || 1)}
+                                          </span>
+                                          {canDelete && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setDeleteConfirm({ message: m, attachment: audAtt })
+                                              }
+                                              aria-label="حذف التسجيل الصوتي"
+                                              title="حذف التسجيل الصوتي"
+                                              className={`p-1 rounded-lg transition-colors ${
+                                                isMine
+                                                  ? 'hover:bg-rose-600/80 text-white/90'
+                                                  : 'hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600'
+                                              }`}
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <audio
+                                        ref={(el) => {
+                                          if (el) {
+                                            audioElementsRef.current.set(audioMapKey, el);
+                                          } else {
+                                            audioElementsRef.current.delete(audioMapKey);
+                                          }
+                                        }}
+                                        controls
+                                        src={audAtt.mediaDataUrl}
+                                        className="w-full h-9"
+                                      />
+                                    </div>
+                                  );
+                                })}
 
                                 {m.body && (
                                   <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">
@@ -877,7 +1478,7 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                                   </p>
                                 )}
 
-                                <div className="flex items-center justify-between gap-3 pt-0.5 text-[10px] opacity-80 font-mono-tabular">
+                                <div className="flex items-center justify-between gap-3 pt-0.5 text-[10px] opacity-85 font-mono-tabular">
                                   <span>{formatChatTime(m.createdAt) || 'الآن'}</span>
                                   <div className="flex items-center gap-2">
                                     {!isMine && (
@@ -891,6 +1492,64 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                                       >
                                         إبلاغ
                                       </button>
+                                    )}
+                                    {canDelete && (
+                                      <div className="relative">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setOpenMenuMsgId((prevId) => (prevId === m.id ? null : m.id));
+                                          }}
+                                          aria-label="خيارات الرسالة"
+                                          title="خيارات الرسالة"
+                                          className={`p-1 rounded-lg transition-colors font-sans ${
+                                            isMine
+                                              ? 'hover:bg-white/15 text-white/90'
+                                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                          }`}
+                                        >
+                                          <MoreVertical className="w-3.5 h-3.5" />
+                                        </button>
+
+                                        {openMenuMsgId === m.id && (
+                                          <div
+                                            onClick={(e) => e.stopPropagation()}
+                                            className={`absolute bottom-full mb-1 z-30 min-w-[178px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-lg p-1 font-sans text-xs ${
+                                              isMine ? 'left-0' : 'right-0'
+                                            }`}
+                                          >
+                                            {isMultiPart && atts.length === 1 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setOpenMenuMsgId(null);
+                                                  setDeleteConfirm({ message: m, attachment: atts[0] });
+                                                }}
+                                                className="w-full text-right px-3 py-2 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-2"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                                <span>
+                                                  {atts[0].kind === 'audio'
+                                                    ? 'حذف التسجيل فقط'
+                                                    : 'حذف الصورة فقط'}
+                                                </span>
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenMenuMsgId(null);
+                                                setDeleteConfirm({ message: m });
+                                              }}
+                                              className="w-full text-right px-3 py-2 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold flex items-center gap-2"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                              <span>حذف الرسالة بالكامل</span>
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
                                     )}
                                     {isMine && (
                                       <span title={m.status === 'read' ? 'تمت القراءة' : 'تم الإرسال'}>
@@ -926,6 +1585,94 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                   )}
                 </div>
 
+                {/* Image Upload Progress / Retry Strip */}
+                {imageUploadStatus && imageUploadStatus.phase !== 'idle' && imageUploadStatus.phase !== 'done' && (
+                  <div
+                    className={`shrink-0 px-3.5 py-2 border-t text-xs flex items-center justify-between gap-3 ${
+                      imageUploadStatus.phase === 'error'
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                        : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-900 text-teal-900 dark:text-teal-200'
+                    }`}
+                  >
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center gap-2">
+                        {imageUploadStatus.phase !== 'error' && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        )}
+                        <span className="font-bold truncate">{imageUploadStatus.message}</span>
+                      </div>
+                      {imageUploadStatus.phase !== 'error' && (
+                        <div className="h-1.5 w-full rounded-full bg-teal-200/70 dark:bg-teal-900 overflow-hidden">
+                          <div
+                            className="h-full bg-[#0B4F4A] dark:bg-teal-400 transition-all duration-200"
+                            style={{ width: `${Math.max(8, imageUploadStatus.progress)}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    {imageUploadStatus.phase === 'error' && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {pendingImageFileRef.current && (
+                          <button
+                            type="button"
+                            disabled={sending}
+                            onClick={() => {
+                              if (pendingImageFileRef.current) {
+                                void uploadAndSendChatImage(pendingImageFileRef.current);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>إعادة المحاولة</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImageUploadStatus(null);
+                            pendingImageFileRef.current = null;
+                          }}
+                          className="p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                          aria-label="إغلاق"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Pending Delete Undo Banner (5-second window) */}
+                {pendingDelete && (
+                  <div className="shrink-0 px-3.5 py-2.5 border-t border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/50 text-amber-950 dark:text-amber-100 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span className="font-bold truncate">
+                        تم حذف {pendingDelete.labelAr} — سيتم الإزالة النهائية خلال ثوانٍ
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={cancelPendingDeleteUndo}
+                        className="min-h-[34px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-extrabold inline-flex items-center gap-1 hover:bg-amber-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>تراجع</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingNow}
+                        onClick={() => void executePendingDelete(pendingDelete)}
+                        className="min-h-[34px] px-2.5 rounded-lg text-rose-700 dark:text-rose-300 font-bold hover:underline"
+                      >
+                        حذف الآن
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Responsive Composer Bar */}
                 <form
                   onSubmit={handleSendText}
@@ -935,17 +1682,18 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
                     ref={fileInputRef}
                     type="file"
                     accept="image/*"
+                    multiple
                     className="hidden"
                     onChange={handleImagePick}
                   />
 
                   <button
                     type="button"
-                    disabled={sending || isRecording}
+                    disabled={sending || isRecording || !mediaPolicy.allowUpload}
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0 transition-colors"
-                    title="إرسال صورة"
-                    aria-label="إرسال صورة"
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 transition-colors"
+                    title={mediaPolicy.allowUpload ? 'إرسال صورة' : MEDIA_UPLOAD_DISABLED_MSG_AR}
+                    aria-label={mediaPolicy.allowUpload ? 'إرسال صورة' : MEDIA_UPLOAD_DISABLED_MSG_AR}
                   >
                     <ImageIcon className="w-5 h-5" />
                   </button>
@@ -1176,26 +1924,84 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
       )}
 
       {/* Fullscreen Image Lightbox */}
-      {lightboxImageUrl && (
+      {lightboxMedia && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setLightboxImageUrl(null)}
+          onClick={() => setLightboxMedia(null)}
         >
-          <button
-            type="button"
-            onClick={() => setLightboxImageUrl(null)}
-            className="absolute top-4 left-4 min-h-[44px] min-w-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
-            aria-label="إغلاق معاينة الصورة"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={lightboxImageUrl}
-            alt="معاينة الصورة المرفقة"
-            referrerPolicy="no-referrer"
-            className="max-w-full max-h-[85dvh] rounded-2xl object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
+          <div className="absolute top-4 left-4 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            {mediaPolicy.allowDownload ? (
+              <button
+                type="button"
+                disabled={downloadingLightbox}
+                onClick={async () => {
+                  setDownloadingLightbox(true);
+                  try {
+                    await triggerProtectedMediaDownload({
+                      r2Key: lightboxMedia.r2Key,
+                      legacySrc: lightboxMedia.legacySrc,
+                      storageProvider: lightboxMedia.storageProvider,
+                      filename: 'ala-wayn-chat-image.webp',
+                    });
+                  } catch (err) {
+                    setFeedback({
+                      type: 'error',
+                      text: err instanceof Error ? err.message : MEDIA_DOWNLOAD_DISABLED_MSG_AR,
+                    });
+                  } finally {
+                    setDownloadingLightbox(false);
+                  }
+                }}
+                className="min-h-[44px] px-4 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-60"
+              >
+                {downloadingLightbox ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>تنزيل الصورة</span>
+              </button>
+            ) : (
+              <span className="min-h-[44px] px-3.5 rounded-full bg-black/60 border border-white/20 text-amber-200 text-xs font-semibold inline-flex items-center">
+                {MEDIA_DOWNLOAD_DISABLED_MSG_AR}
+              </span>
+            )}
+            {lightboxMedia.message &&
+              canActorDeleteChatMessage(user, lightboxMedia.message) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = lightboxMedia.message!;
+                    const att = lightboxMedia.attachmentId
+                      ? getMessageAttachments(msg).find((a) => a.id === lightboxMedia.attachmentId)
+                      : undefined;
+                    setLightboxMedia(null);
+                    setDeleteConfirm({ message: msg, attachment: att });
+                  }}
+                  className="min-h-[44px] px-4 rounded-full bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>حذف الصورة</span>
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              className="min-h-[44px] min-w-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+              aria-label="إغلاق معاينة الصورة"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[85dvh] flex items-center justify-center">
+            <SecureMediaImage
+              legacySrc={lightboxMedia.legacySrc}
+              r2Key={lightboxMedia.r2Key}
+              storageProvider={lightboxMedia.storageProvider}
+              alt="معاينة الصورة المرفقة"
+              className="max-w-full max-h-[85dvh] rounded-2xl object-contain"
+            />
+          </div>
         </div>
       )}
 
@@ -1253,6 +2059,174 @@ export const ChatCenterView: React.FC<ChatCenterViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Delete Confirmation Modal */}
+      {deleteConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setDeleteConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl"
+          >
+            {(() => {
+              const targetMsg = deleteConfirm.message;
+              const targetAtt = deleteConfirm.attachment;
+              const allAtts = getMessageAttachments(targetMsg);
+              const hasText = Boolean((targetMsg.body || '').trim());
+              const hasMultiParts = allAtts.length > 1 || (allAtts.length === 1 && hasText);
+              const targetTypeLabel = targetAtt
+                ? targetAtt.kind === 'audio'
+                  ? 'التسجيل الصوتي'
+                  : 'الصورة المحددة'
+                : targetMsg.type === 'audio'
+                ? 'الرسالة الصوتية'
+                : targetMsg.type === 'image'
+                ? allAtts.length > 1
+                  ? `الرسالة (${allAtts.length} صور)`
+                  : 'الصورة المرفقة'
+                : 'الرسالة النصية';
+
+              return (
+                <>
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
+                      <Trash2 className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1 min-w-0">
+                      <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                        تأكيد حذف {targetTypeLabel}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {targetAtt && hasMultiParts
+                          ? 'تحتوي هذه الرسالة على أكثر من عنصر. يمكنك حذف هذا المرفق فقط مع إبقاء بقية الرسالة، أو حذف الرسالة بالكامل مع جميع مرفقاتها.'
+                          : 'سيتم حذف العنصر من المحادثة ومن التخزين السحابي نهائياً بعد مهلة تراجع قصيرة (5 ثوانٍ).'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 pt-1">
+                    {targetAtt && hasMultiParts && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          scheduleDeleteWithUndo({
+                            message: targetMsg,
+                            mode: 'attachment',
+                            attachment: targetAtt,
+                          })
+                        }
+                        className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition-colors"
+                      >
+                        {targetAtt.kind === 'audio'
+                          ? 'حذف التسجيل الصوتي فقط (إبقاء باقي الرسالة)'
+                          : 'حذف هذه الصورة فقط (إبقاء باقي الرسالة)'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        scheduleDeleteWithUndo({
+                          message: targetMsg,
+                          mode: 'full',
+                        })
+                      }
+                      className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition-colors"
+                    >
+                      {hasMultiParts ? 'حذف الرسالة بالكامل بكل مرفقاتها' : 'تأكيد الحذف'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirm(null)}
+                      className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+      {/* Full Transcript Copy / Download Fallback Modal */}
+      {transcriptModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setTranscriptModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[85dvh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col gap-3 shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
+                  {transcriptModal.title}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {transcriptModal.messageCount} رسالة · {transcriptModal.text.length.toLocaleString('ar-YE')} حرف
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTranscriptModal(null)}
+                className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <textarea
+              ref={transcriptTextareaRef}
+              readOnly
+              value={transcriptModal.text}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full flex-1 min-h-[260px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-xs leading-relaxed text-slate-900 dark:text-slate-100 font-sans whitespace-pre-wrap"
+            />
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  transcriptTextareaRef.current?.focus();
+                  transcriptTextareaRef.current?.select();
+                  try {
+                    document.execCommand('copy');
+                  } catch {
+                    // User can manually press Ctrl+C / Copy
+                  }
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-[#0B4F4A] hover:bg-[#093e3a] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Copy className="w-4 h-4" />
+                <span>تحديد ونسخ الكل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([transcriptModal.text], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `ala-wayn-chat-${Date.now()}.txt`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                }}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Download className="w-4 h-4" />
+                <span>تنزيل كملف نصي (TXT)</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

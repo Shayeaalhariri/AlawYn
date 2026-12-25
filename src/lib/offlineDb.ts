@@ -456,6 +456,16 @@ export async function cacheDriversList(drivers: DriverRecord[]): Promise<void> {
   await tx.done;
 }
 
+export async function upsertCachedDriversList(drivers: DriverRecord[]): Promise<void> {
+  if (drivers.length === 0) return;
+  const db = await getOfflineDb();
+  const tx = db.transaction('driversCache', 'readwrite');
+  for (const driver of drivers) {
+    await tx.store.put({ ...driver, createdAt: undefined, updatedAt: undefined });
+  }
+  await tx.done;
+}
+
 export async function getCachedDriversList(): Promise<DriverRecord[]> {
   const db = await getOfflineDb();
   return db.getAll('driversCache');
@@ -655,5 +665,10 @@ export async function upsertCachedConversation(conv: ConversationRecord): Promis
 export async function upsertCachedMessage(msg: ChatMessageRecord): Promise<void> {
   const db = await getOfflineDb();
   await db.put('messagesCache', { ...msg });
+}
+
+export async function deleteCachedMessage(id: string): Promise<void> {
+  const db = await getOfflineDb();
+  await db.delete('messagesCache', id);
 }
 

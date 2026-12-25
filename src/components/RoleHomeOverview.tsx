@@ -22,7 +22,6 @@ import {
   ROLE_LABELS,
   type UserProfile,
 } from '../types';
-import { SyncStatusBar } from './SyncStatusBar';
 
 export type NavSection =
   | 'map'
@@ -263,15 +262,6 @@ export const RoleHomeOverview: React.FC<RoleHomeOverviewProps> = ({
           </p>
         </div>
       </div>
-
-      {/* Offline & Sync Health */}
-      <SyncStatusBar
-        isOnline={isOnline}
-        pendingCount={pendingCount}
-        lastSyncAt={lastSyncAt}
-        isSyncing={isSyncing}
-        onManualSync={onManualSync}
-      />
 
       {/* Core Navigation Grid */}
       <section className="space-y-3">

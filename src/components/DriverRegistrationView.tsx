@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bus,
@@ -8,6 +8,7 @@ import {
   FileBadge2,
   Loader2,
   MapPin,
+  RefreshCw,
   Save,
   ScanText,
   ShieldCheck,
@@ -15,21 +16,35 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { formatFirestoreErrorMessageAr } from '../lib/firebase';
+import { useMediaPolicy } from '../contexts/MediaPolicyContext';
+import { auth, formatFirestoreErrorMessageAr } from '../lib/firebase';
 import { DEFAULT_ADEN_AREAS_CATALOG } from '../services/areaLocationService';
 import {
+  captureDriverReferralFromUrl,
   compressImageFileToDataUrl,
   createSampleIdCardDataUrl,
   extractIdCardViaOcr,
   fetchDriverDocument,
+  getStoredDriverReferralUid,
   submitDriverApplication,
   toggleDriverAvailability,
 } from '../services/driverService';
+import {
+  deleteImageFromStorage,
+  fetchAuthenticatedMediaUrl,
+  resolveActiveStorageKind,
+  uploadImageToActiveStorage,
+} from '../services/mediaStorage';
+import {
+  blobToDataUrl,
+  type R2UploadProgressState,
+} from '../services/r2MediaService';
 import {
   type AdenArea,
   DRIVER_APPROVAL_LABELS,
   DRIVER_AVAILABILITY_LABELS,
   DRIVER_DOC_TYPE_LABELS,
+  MEDIA_UPLOAD_DISABLED_MSG_AR,
   type DriverAvailabilityStatus,
   type DriverDocumentRecord,
   type DriverDocumentType,
@@ -38,13 +53,21 @@ import {
   VEHICLE_TYPE_LABELS,
   type VehicleType,
 } from '../types';
+import { DriverAvailabilityControl } from './DriverAvailabilityControl';
+import { DriverDefaultPriceCard } from './DriverDefaultPriceCard';
+import { DriverSubscriptionView } from './DriverSubscriptionView';
+import { SecureMediaImage } from './SecureMediaImage';
 
 interface DriverRegistrationViewProps {
   profile: UserProfile;
   areas: AdenArea[];
   isOnline: boolean;
+  authReady?: boolean;
+  hasCloudAuth?: boolean;
   allowSelfRegister: boolean;
   existingDriver: DriverRecord | null;
+  supportPhone?: string;
+  onRequireAuth?: () => void;
   onDriverSaved: (driver: DriverRecord) => void;
 }
 
@@ -52,10 +75,15 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
   profile,
   areas,
   isOnline,
+  authReady = true,
+  hasCloudAuth,
   allowSelfRegister,
   existingDriver,
+  supportPhone,
+  onRequireAuth,
   onDriverSaved,
 }) => {
+  const effectiveHasCloudAuth = Boolean(hasCloudAuth ?? auth.currentUser) && Boolean(auth.currentUser);
   const effectiveAreas = useMemo(() => {
     const active = areas.filter((a) => a.isActive);
     if (active.length > 0) return active;
@@ -66,8 +94,13 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
     }));
   }, [areas]);
 
+  const { policy: mediaPolicy } = useMediaPolicy();
   const [existingDoc, setExistingDoc] = useState<DriverDocumentRecord | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
+  const activeReferralUid = useMemo(() => {
+    if (existingDriver) return '';
+    return captureDriverReferralFromUrl() || getStoredDriverReferralUid();
+  }, [existingDriver]);
 
   // Driver & Vehicle Fields
   const [fullName, setFullName] = useState(existingDriver?.fullName || profile.fullName);
@@ -101,7 +134,10 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
   const [expiryDate, setExpiryDate] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
   const [idCardFrontData, setIdCardFrontData] = useState('');
+  const [idCardFrontKey, setIdCardFrontKey] = useState('');
+  const [idOcrPreviewDataUrl, setIdOcrPreviewDataUrl] = useState('');
   const [vehiclePhotoData, setVehiclePhotoData] = useState('');
+  const [vehiclePhotoKey, setVehiclePhotoKey] = useState('');
   const [ocrExtractedJson, setOcrExtractedJson] = useState('');
   const [ocrConfidence, setOcrConfidence] = useState<'high' | 'medium' | 'low' | 'manual'>('manual');
   const [ocrNotes, setOcrNotes] = useState<string | null>(null);
@@ -109,14 +145,22 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
   const [runningOcr, setRunningOcr] = useState(false);
   const [compressingId, setCompressingId] = useState(false);
   const [compressingVehicle, setCompressingVehicle] = useState(false);
+  const [idUploadStatus, setIdUploadStatus] = useState<R2UploadProgressState | null>(null);
+  const [vehicleUploadStatus, setVehicleUploadStatus] = useState<R2UploadProgressState | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const regIdFileInputId = useId();
+  const regIdCameraInputId = useId();
+  const regVehicleFileInputId = useId();
   const idFileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const vehicleFileInputRef = useRef<HTMLInputElement>(null);
+  const lastIdFileRef = useRef<File | null>(null);
+  const lastVehicleFileRef = useRef<File | null>(null);
+  const removedR2KeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!existingDriver) return;
@@ -133,7 +177,17 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
     setRouteAreaIds(existingDriver.routeAreaIds);
     setRouteSummary(existingDriver.routeSummary);
 
-    if (navigator.onLine) {
+    const currentUid = auth.currentUser?.uid || '';
+    const canReadDoc =
+      Boolean(authReady) &&
+      effectiveHasCloudAuth &&
+      Boolean(currentUid) &&
+      (profile.role === 'super_admin' ||
+        existingDriver.uid === currentUid ||
+        existingDriver.id === currentUid ||
+        (profile.role === 'moderator' && existingDriver.addedByUid === currentUid));
+
+    if (isOnline && canReadDoc) {
       setLoadingDoc(true);
       fetchDriverDocument(existingDriver.id)
         .then((docRec) => {
@@ -147,14 +201,22 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           setExpiryDate(docRec.expiryDate);
           setLicenseNumber(docRec.licenseNumber);
           setIdCardFrontData(docRec.idCardFrontData);
+          setIdCardFrontKey(docRec.idCardFrontKey || '');
           setVehiclePhotoData(docRec.vehiclePhotoData);
+          setVehiclePhotoKey(docRec.vehiclePhotoKey || '');
           setOcrExtractedJson(docRec.ocrExtractedJson);
           setOcrConfidence(docRec.ocrConfidence);
         })
-        .catch(() => {})
+        .catch((err) => {
+          console.warn('[DriverRegistrationView] fetchDriverDocument failed', {
+            collection: `driver_documents/${existingDriver.id}`,
+            code: (err as { code?: string })?.code || 'unknown',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        })
         .finally(() => setLoadingDoc(false));
     }
-  }, [existingDriver]);
+  }, [existingDriver, isOnline, authReady, effectiveHasCloudAuth, profile.role]);
 
   const isApproved = existingDriver?.approvalStatus === 'approved';
   const isRejected = existingDriver?.approvalStatus === 'rejected';
@@ -165,15 +227,56 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
   const handleIdImageSelected = async (file: File | undefined) => {
     if (!file) return;
+    lastIdFileRef.current = file;
     setErrorMsg(null);
     setFeedback(null);
     setCompressingId(true);
+    setIdUploadStatus({
+      phase: 'compressing',
+      progress: 8,
+      message: 'جارٍ تجهيز صورة البطاقة…',
+    });
     try {
-      const compressed = await compressImageFileToDataUrl(file, 1024, 260000);
-      setIdCardFrontData(compressed);
-      setFeedback('تم تجهيز صورة البطاقة بنجاح. يمكنك الآن الضغط على زر القراءة التلقائية (OCR) أو مراجعة البيانات.');
+      const activeKind = await resolveActiveStorageKind();
+      if (activeKind !== 'none') {
+        const ownerId = existingDriver?.id || profile.uid;
+        const uploaded = await uploadImageToActiveStorage({
+          file,
+          category: 'kyc',
+          ownerId,
+          oldKey: idCardFrontKey,
+          uploadContext: 'driver_personal_photo',
+          onStatus: setIdUploadStatus,
+        });
+        if (idCardFrontKey && idCardFrontKey !== uploaded.key) {
+          removedR2KeysRef.current.add(idCardFrontKey);
+        }
+        setIdCardFrontKey(uploaded.key);
+        setIdCardFrontData('');
+        // Transient local copy for instant OCR only (never persisted to Firestore)
+        compressImageFileToDataUrl(file, 1024, 260000)
+          .then(setIdOcrPreviewDataUrl)
+          .catch(() => setIdOcrPreviewDataUrl(''));
+        setFeedback(
+          uploaded.storageProvider === 'b2'
+            ? 'تم رفع صورة البطاقة بأمان إلى Backblaze B2. يمكنك الآن استخدام القراءة التلقائية (OCR) أو إرسال الطلب.'
+            : 'تم رفع صورة البطاقة بأمان إلى Cloudflare R2. يمكنك الآن استخدام القراءة التلقائية (OCR) أو إرسال الطلب.'
+        );
+      } else {
+        const compressed = await compressImageFileToDataUrl(file, 1024, 260000);
+        if (idCardFrontKey) {
+          removedR2KeysRef.current.add(idCardFrontKey);
+        }
+        setIdCardFrontKey('');
+        setIdOcrPreviewDataUrl('');
+        setIdCardFrontData(compressed);
+        setIdUploadStatus(null);
+        setFeedback('تم تجهيز صورة البطاقة في التخزين الاحتياطي الحالي لعدم تفعيل Backblaze B2 أو Cloudflare R2 بعد. يمكنك الآن تشغيل القراءة التلقائية (OCR).');
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر معالجة صورة البطاقة.');
+      const msg = err instanceof Error ? err.message : 'تعذر معالجة صورة البطاقة.';
+      setIdUploadStatus({ phase: 'error', progress: 0, message: msg });
+      setErrorMsg(msg);
     } finally {
       setCompressingId(false);
     }
@@ -181,20 +284,62 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
   const handleVehicleImageSelected = async (file: File | undefined) => {
     if (!file) return;
+    if (!mediaPolicy.allowUpload) {
+      setVehicleUploadStatus({
+        phase: 'error',
+        progress: 0,
+        message: MEDIA_UPLOAD_DISABLED_MSG_AR,
+      });
+      setErrorMsg(MEDIA_UPLOAD_DISABLED_MSG_AR);
+      return;
+    }
+    lastVehicleFileRef.current = file;
     setErrorMsg(null);
     setCompressingVehicle(true);
     try {
-      const compressed = await compressImageFileToDataUrl(file, 960, 220000);
-      setVehiclePhotoData(compressed);
+      const activeKind = await resolveActiveStorageKind();
+      if (activeKind !== 'none') {
+        const ownerId = existingDriver?.id || profile.uid;
+        const uploaded = await uploadImageToActiveStorage({
+          file,
+          category: 'vehicle',
+          ownerId,
+          oldKey: vehiclePhotoKey,
+          uploadContext: 'vehicle_photo',
+          onStatus: setVehicleUploadStatus,
+        });
+        if (vehiclePhotoKey && vehiclePhotoKey !== uploaded.key) {
+          removedR2KeysRef.current.add(vehiclePhotoKey);
+        }
+        setVehiclePhotoKey(uploaded.key);
+        setVehiclePhotoData('');
+        setFeedback(
+          uploaded.storageProvider === 'b2'
+            ? 'تم رفع صورة المركبة بأمان إلى Backblaze B2.'
+            : 'تم رفع صورة المركبة بأمان إلى Cloudflare R2.'
+        );
+      } else {
+        const compressed = await compressImageFileToDataUrl(file, 960, 220000);
+        if (vehiclePhotoKey) {
+          removedR2KeysRef.current.add(vehiclePhotoKey);
+        }
+        setVehiclePhotoKey('');
+        setVehiclePhotoData(compressed);
+        setVehicleUploadStatus(null);
+        setFeedback('تم تجهيز صورة المركبة في التخزين الاحتياطي الحالي لعدم تفعيل Backblaze B2 أو Cloudflare R2 بعد.');
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر معالجة صورة المركبة.');
+      const msg = err instanceof Error ? err.message : 'تعذر معالجة صورة المركبة.';
+      setVehicleUploadStatus({ phase: 'error', progress: 0, message: msg });
+      setErrorMsg(msg);
     } finally {
       setCompressingVehicle(false);
     }
   };
 
   const handleRunOcr = async () => {
-    if (!idCardFrontData) {
+    const hasId = Boolean(idCardFrontData || idCardFrontKey || idOcrPreviewDataUrl);
+    if (!hasId) {
       setErrorMsg('يرجى رفع أو تصوير البطاقة الشخصية أولاً.');
       return;
     }
@@ -203,7 +348,16 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
     setFeedback(null);
     setOcrNotes(null);
     try {
-      const res = await extractIdCardViaOcr(idCardFrontData, profile);
+      let ocrSourceDataUrl = idOcrPreviewDataUrl || idCardFrontData;
+      if (!ocrSourceDataUrl && idCardFrontKey) {
+        const objUrl = await fetchAuthenticatedMediaUrl(idCardFrontKey);
+        const blob = await fetch(objUrl).then((r) => r.blob());
+        ocrSourceDataUrl = await blobToDataUrl(blob);
+      }
+      if (!ocrSourceDataUrl) {
+        throw new Error('تعذر قراءة صورة البطاقة لتشغيل التعرف الضوئي.');
+      }
+      const res = await extractIdCardViaOcr(ocrSourceDataUrl, profile);
       if (res.fullName) {
         setFullNameOnId(res.fullName);
         if (!fullName.trim() || fullName.trim() === profile.fullName.trim()) {
@@ -248,6 +402,12 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!effectiveHasCloudAuth || !auth.currentUser) {
+      setErrorMsg(
+        'يتطلب إرسال طلب الانضمام كسائق تسجيلاً فعلياً للدخول عبر Google أو رقم الهاتف وكلمة المرور.'
+      );
+      return;
+    }
     if (!isOnline) {
       setErrorMsg('يتطلب إرسال أو تحديث طلب التسجيل اتصالاً بالإنترنت لحفظ الوثائق بأمان.');
       return;
@@ -284,21 +444,55 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           expiryDate,
           licenseNumber,
           idCardFrontData,
+          idCardFrontKey,
           vehiclePhotoData,
+          vehiclePhotoKey,
           ocrExtractedJson,
           ocrConfidence,
         },
         existingDriver,
-        existingDoc
+        existingDoc,
+        activeReferralUid
       );
       setExistingDoc(result.docRecord);
       onDriverSaved(result.driver);
+      // Clean up replaced or removed R2 objects only after Firestore commit succeeded
+      const toDelete = Array.from(removedR2KeysRef.current).filter(
+        (k) => k !== result.docRecord.idCardFrontKey && k !== result.docRecord.vehiclePhotoKey
+      );
+      removedR2KeysRef.current.clear();
+      toDelete.forEach((k) => {
+        void deleteImageFromStorage(k);
+      });
       setFeedback(
         existingDriver
           ? 'تم تحديث بيانات طلب الانضمام وإرسالها للمراجعة بنجاح.'
           : `تم إرسال طلب انضمامك بنجاح! كود الطلب الخاص بك: ${result.driver.driverCode}`
       );
     } catch (err) {
+      let parsedCode = (err as { code?: string })?.code || 'unknown';
+      let parsedOp = 'write';
+      let parsedPath = `drivers/${auth.currentUser?.uid || profile.uid}`;
+      if (err instanceof Error && err.message.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(err.message) as {
+            error?: string;
+            operationType?: string;
+            path?: string;
+          };
+          if (parsed.operationType) parsedOp = parsed.operationType;
+          if (parsed.path) parsedPath = parsed.path;
+          if (parsed.error?.toLowerCase().includes('permission')) parsedCode = 'permission-denied';
+        } catch {
+          // ignore
+        }
+      }
+      console.error('[DriverRegistrationView.handleSubmit] failed', {
+        collection: parsedPath,
+        operationType: parsedOp,
+        code: parsedCode,
+        message: err instanceof Error ? err.message : String(err),
+      });
       setErrorMsg(formatFirestoreErrorMessageAr(err, 'تعذر حفظ طلب تسجيل السائق.'));
     } finally {
       setSaving(false);
@@ -385,6 +579,16 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
           )}
         </div>
 
+        {/* Active Referral Link Notice */}
+        {!existingDriver && activeReferralUid && activeReferralUid !== profile.uid && (
+          <div className="mt-4 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/30 p-3 text-xs text-teal-900 dark:text-teal-200 flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+            <span>
+              أنت تسجّل عبر رابط دعوة مشرف معتمد — سيتم ربط طلبك تلقائياً بالمشرف صاحب الرابط للمراجعة والمتابعة.
+            </span>
+          </div>
+        )}
+
         {/* Review Notes / Admin Feedback */}
         {existingDriver?.adminReviewNote && (
           <div
@@ -402,39 +606,45 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
         {/* Approved Driver Availability Control */}
         {isApproved && existingDriver && (
-          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-white">
-                حالة العمل الحالية على الخريطة
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                اختر «متاح الآن» ليتمكن الركاب في عدن من رؤيتك وطلب المشاوير منك.
-              </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              حالة العمل الحالية على الخريطة
             </div>
-            <div className="flex flex-wrap gap-2">
-              {(['available', 'busy', 'offline'] as DriverAvailabilityStatus[]).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  disabled={togglingAvailability}
-                  onClick={() => handleAvailabilityChange(st)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                    existingDriver.availabilityStatus === st
-                      ? st === 'available'
-                        ? 'bg-emerald-700 text-white'
-                        : st === 'busy'
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-slate-700 text-white'
-                      : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {DRIVER_AVAILABILITY_LABELS[st]}
-                </button>
-              ))}
-            </div>
+            <DriverAvailabilityControl
+              driver={existingDriver}
+              busy={togglingAvailability}
+              onStatusChange={(nextStatus) => handleAvailabilityChange(nextStatus)}
+              onScheduleSaved={(nextDrv, msg) => {
+                onDriverSaved(nextDrv);
+                setFeedback(msg);
+              }}
+              onError={(msg) => setErrorMsg(msg)}
+            />
           </div>
         )}
       </div>
+
+      {!effectiveHasCloudAuth && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+          <div className="space-y-0.5 min-w-0 flex-1">
+            <div className="font-extrabold">
+              النموذج مفتوح في وضع الإنشاء المحلي فقط
+            </div>
+            <p className="leading-relaxed">
+              لا توجد جلسة مصادقة سحابية نشطة حالياً. لإرسال طلبك بأمان أو قراءة بيانات وثائقك المحفوظة، يرجى تسجيل الدخول عبر Google أو برقم الهاتف وكلمة المرور.
+            </p>
+          </div>
+          {onRequireAuth && (
+            <button
+              type="button"
+              onClick={onRequireAuth}
+              className="min-h-[42px] rounded-xl bg-amber-700 hover:bg-amber-800 text-white px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+            >
+              تسجيل الدخول الآن
+            </button>
+          )}
+        </div>
+      )}
 
       {feedback && (
         <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200">
@@ -467,7 +677,27 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
               {existingDriver.routeSummary}
             </div>
           </div>
+          <div className="sm:col-span-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <DriverDefaultPriceCard
+              actor={profile}
+              driver={existingDriver}
+              isOnline={isOnline}
+              onDriverUpdated={onDriverSaved}
+              compact
+            />
+          </div>
         </div>
+      )}
+
+      {existingDriver && (
+        <DriverSubscriptionView
+          profile={profile}
+          driver={existingDriver}
+          supportPhone={supportPhone}
+          isOnline={isOnline}
+          authReady={authReady}
+          hasCloudAuth={effectiveHasCloudAuth}
+        />
       )}
 
       {canEditFullApplication && (
@@ -484,6 +714,10 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     تُحفظ صورة البطاقة بسرية تامة ولا تظهر للركاب؛ تطلع عليها الإدارة فقط للتحقق.
                   </p>
+                  <p className="mt-1 inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>مستثنى دائماً من قيود إيقاف رفع الصور</span>
+                  </p>
                 </div>
               </div>
               {loadingDoc && (
@@ -497,42 +731,8 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
               {/* Upload / Camera Box */}
               <div className="md:col-span-5 space-y-3">
-                {/* Real hidden inputs controlled via refs */}
-                <input
-                  ref={idFileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/*"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleIdImageSelected(f);
-                    e.target.value = '';
-                  }}
-                />
-                <input
-                  ref={cameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleIdImageSelected(f);
-                    e.target.value = '';
-                  }}
-                />
-
-                {/* Dropzone container */}
+                {/* Direct overlay native file input dropzone (100% compatible with iOS/Android/WebView/iframe) */}
                 <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => idFileInputRef.current?.click()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      idFileInputRef.current?.click();
-                    }
-                  }}
                   onDragOver={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -541,43 +741,54 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                     e.preventDefault();
                     e.stopPropagation();
                     const f = e.dataTransfer?.files?.[0];
-                    if (f) handleIdImageSelected(f);
+                    if (f) void handleIdImageSelected(f);
                   }}
-                  className="block relative rounded-2xl border-2 border-dashed border-teal-600/40 hover:border-teal-600 dark:border-teal-500/40 dark:hover:border-teal-400 bg-slate-50 hover:bg-teal-50/25 dark:bg-slate-800/50 dark:hover:bg-slate-800 p-4 text-center cursor-pointer transition-all shadow-sm"
+                  className="relative overflow-hidden block rounded-2xl border-2 border-dashed border-teal-600/40 hover:border-teal-600 dark:border-teal-500/40 dark:hover:border-teal-400 bg-slate-50 hover:bg-teal-50/25 dark:bg-slate-800/50 dark:hover:bg-slate-800 p-4 text-center transition-all shadow-sm"
                 >
+                  <input
+                    id={regIdFileInputId}
+                    ref={idFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    aria-label="رفع صورة البطاقة الشخصية"
+                    disabled={compressingId}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleIdImageSelected(f);
+                    }}
+                    className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
+                  />
                   {compressingId ? (
-                    <div className="py-12 flex flex-col items-center gap-2 text-teal-800 dark:text-teal-300">
+                    <div className="py-10 flex flex-col items-center gap-2.5 text-teal-800 dark:text-teal-300 pointer-events-none">
                       <Loader2 className="h-8 w-8 animate-spin" />
-                      <span className="text-xs font-bold">جاري معالجة وتجهيز صورة البطاقة...</span>
+                      <span className="text-xs font-bold">
+                        {idUploadStatus?.message || 'جاري معالجة وتجهيز صورة البطاقة...'}
+                      </span>
+                      {idUploadStatus && idUploadStatus.progress > 0 && (
+                        <div className="w-full max-w-[200px] h-1.5 rounded-full bg-teal-100 dark:bg-teal-900 overflow-hidden">
+                          <div
+                            className="h-full bg-teal-700 dark:bg-teal-400 transition-all duration-200"
+                            style={{ width: `${Math.max(8, idUploadStatus.progress)}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
-                  ) : idCardFrontData ? (
-                    <div className="space-y-2.5">
-                      <div className="relative group">
-                        <img
-                          src={idCardFrontData}
-                          alt="صورة البطاقة الشخصية"
-                          className="w-full h-44 object-contain rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                        />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIdCardFrontData('');
-                            setFeedback(null);
-                          }}
-                          title="إزالة الصورة"
-                          className="absolute top-2 left-2 rounded-full bg-rose-600 text-white p-1.5 shadow-md hover:bg-rose-700 transition-colors"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
+                  ) : idCardFrontData || idCardFrontKey ? (
+                    <div className="space-y-2.5 pointer-events-none">
+                      <SecureMediaImage
+                        legacySrc={idCardFrontData}
+                        r2Key={idCardFrontKey}
+                        alt="صورة البطاقة الشخصية"
+                        className="w-full h-44 object-contain rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                      />
                       <div className="flex items-center justify-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-400">
                         <Upload className="h-3.5 w-3.5" />
                         <span>اضغط هنا لتغيير الصورة أو اسحب ملفاً جديداً</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="py-6 flex flex-col items-center gap-2 text-slate-600 dark:text-slate-300">
+                    <div className="py-6 flex flex-col items-center gap-2 text-slate-600 dark:text-slate-300 pointer-events-none">
                       <div className="w-14 h-14 rounded-full bg-teal-100 dark:bg-teal-900/40 flex items-center justify-center text-teal-800 dark:text-teal-400 shadow-inner">
                         <Camera className="h-7 w-7" />
                       </div>
@@ -587,33 +798,89 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         اضغط هنا للاختيار من المعرض أو اسحب ملف الصورة إلى هنا
                       </span>
-                      <div className="mt-2 inline-flex items-center gap-2 rounded-xl bg-teal-800 text-white px-4 py-2 text-xs font-bold shadow-sm">
+                      <span className="mt-2 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-800 text-white px-4 py-2 text-xs font-bold shadow-sm">
                         <Upload className="h-3.5 w-3.5" />
                         <span>اختيار صورة من الجهاز</span>
-                      </div>
+                      </span>
                     </div>
+                  )}
+                  {(idCardFrontData || idCardFrontKey) && !compressingId && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (idCardFrontKey) {
+                          removedR2KeysRef.current.add(idCardFrontKey);
+                        }
+                        setIdCardFrontData('');
+                        setIdCardFrontKey('');
+                        setIdOcrPreviewDataUrl('');
+                        setIdUploadStatus(null);
+                        setFeedback(null);
+                      }}
+                      title="إزالة الصورة"
+                      aria-label="إزالة صورة البطاقة"
+                      className="absolute top-3 left-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-rose-600 text-white shadow-md hover:bg-rose-700 transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   )}
                 </div>
 
+                {idUploadStatus?.phase === 'done' && (idCardFrontData || idCardFrontKey) && (
+                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-2.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{idUploadStatus.message}</span>
+                  </div>
+                )}
+
+                {idUploadStatus?.phase === 'error' && (
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-2.5 text-[11px] text-rose-800 dark:text-rose-200 flex items-start justify-between gap-2">
+                    <span className="whitespace-normal break-words leading-snug">{idUploadStatus.message}</span>
+                    {lastIdFileRef.current && (
+                      <button
+                        type="button"
+                        onClick={() => void handleIdImageSelected(lastIdFileRef.current || undefined)}
+                        className="inline-flex min-h-[34px] items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-bold shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>إعادة</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Direct Action Buttons: Camera & Sample Card */}
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      cameraInputRef.current?.click();
-                    }}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <Camera className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                    <span>التقاط بالكاميرا</span>
-                  </button>
+                  <div className="relative overflow-hidden min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                    <input
+                      id={regIdCameraInputId}
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      aria-label="التقاط صورة البطاقة بالكاميرا"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleIdImageSelected(f);
+                      }}
+                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                    />
+                    <Camera className="h-4 w-4 text-teal-700 dark:text-teal-400 pointer-events-none" />
+                    <span className="pointer-events-none">التقاط بالكاميرا</span>
+                  </div>
 
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       const sample = createSampleIdCardDataUrl(fullName || profile.fullName);
+                      if (idCardFrontKey) removedR2KeysRef.current.add(idCardFrontKey);
+                      setIdCardFrontKey('');
+                      setIdOcrPreviewDataUrl('');
+                      setIdUploadStatus(null);
                       setIdCardFrontData(sample);
                       setFeedback('تم إدراج نموذج بطاقة يمنية تجريبية بنجاح! يمكنك الآن تجربة زر القراءة الذكية (OCR).');
                       setErrorMsg(null);
@@ -627,7 +894,7 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
 
                 <button
                   type="button"
-                  disabled={!idCardFrontData || runningOcr || !isOnline}
+                  disabled={(!idCardFrontData && !idCardFrontKey && !idOcrPreviewDataUrl) || runningOcr || !isOnline}
                   onClick={handleRunOcr}
                   className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white py-2.5 px-4 text-xs font-bold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                 >
@@ -914,45 +1181,92 @@ export const DriverRegistrationView: React.FC<DriverRegistrationViewProps> = ({
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   صورة المركبة (اختياري)
                 </label>
-                <input
-                  ref={vehicleFileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/*"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleVehicleImageSelected(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => vehicleFileInputRef.current?.click()}
-                  className="flex items-center justify-center gap-2 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 px-3 py-2.5 text-xs font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                <div
+                  title={!mediaPolicy.allowUpload ? MEDIA_UPLOAD_DISABLED_MSG_AR : undefined}
+                  className={`relative overflow-hidden flex items-center justify-center gap-2 w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 px-3 py-2.5 text-xs font-semibold transition-colors ${
+                    !mediaPolicy.allowUpload || compressingVehicle
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
                 >
+                  <input
+                    id={regVehicleFileInputId}
+                    ref={vehicleFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    aria-label="رفع صورة المركبة"
+                    disabled={!mediaPolicy.allowUpload || compressingVehicle}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleVehicleImageSelected(f);
+                    }}
+                    className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                  />
                   {compressingVehicle ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700 pointer-events-none" />
                   ) : (
-                    <Upload className="h-3.5 w-3.5" />
+                    <Upload className="h-3.5 w-3.5 pointer-events-none" />
                   )}
-                  <span>
+                  <span className="pointer-events-none">
                     {compressingVehicle
-                      ? 'جاري تجهيز الصورة...'
-                      : vehiclePhotoData
+                      ? vehicleUploadStatus?.message || 'جاري تجهيز الصورة...'
+                      : vehiclePhotoData || vehiclePhotoKey
                       ? 'تم إرفاق صورة المركبة (اضغط لتغييرها)'
                       : 'رفع صورة الباص أو المركبة'}
                   </span>
-                </button>
+                </div>
+                {!mediaPolicy.allowUpload && (
+                  <p className="mt-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                    {MEDIA_UPLOAD_DISABLED_MSG_AR}
+                  </p>
+                )}
+                {compressingVehicle && vehicleUploadStatus && vehicleUploadStatus.progress > 0 && (
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className="h-full bg-teal-700 dark:bg-teal-400 transition-all duration-200"
+                      style={{ width: `${Math.max(8, vehicleUploadStatus.progress)}%` }}
+                    />
+                  </div>
+                )}
+                {vehicleUploadStatus?.phase === 'error' && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                    <span className="truncate">{vehicleUploadStatus.message}</span>
+                    {lastVehicleFileRef.current && (
+                      <button
+                        type="button"
+                        onClick={() => void handleVehicleImageSelected(lastVehicleFileRef.current || undefined)}
+                        className="font-bold underline shrink-0"
+                      >
+                        إعادة
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            {vehiclePhotoData && (
-              <div className="pt-1">
-                <img
-                  src={vehiclePhotoData}
+            {(vehiclePhotoData || vehiclePhotoKey) && (
+              <div className="pt-1 flex items-start gap-2">
+                <SecureMediaImage
+                  legacySrc={vehiclePhotoData}
+                  r2Key={vehiclePhotoKey}
                   alt="صورة المركبة"
-                  className="h-28 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
+                  className="h-28 w-44 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (vehiclePhotoKey) removedR2KeysRef.current.add(vehiclePhotoKey);
+                    setVehiclePhotoData('');
+                    setVehiclePhotoKey('');
+                    setVehicleUploadStatus(null);
+                  }}
+                  title="إزالة صورة المركبة"
+                  className="rounded-lg border border-rose-200 dark:border-rose-800 p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             )}
 

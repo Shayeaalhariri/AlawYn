@@ -1,5 +1,7 @@
 import {
   collection,
+  deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -9,14 +11,20 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   cacheConversationsList,
   cacheMessagesList,
+  deleteCachedMessage,
   enqueueOfflineOperation,
   getCachedConversationsList,
   getCachedMessagesList,
@@ -25,6 +33,7 @@ import {
   upsertCachedMessage,
 } from '../lib/offlineDb';
 import type {
+  ChatMessageAttachment,
   ChatMessageRecord,
   ChatMessageType,
   ChatReportRecord,
@@ -32,6 +41,7 @@ import type {
   ConversationRecord,
   UserProfile,
 } from '../types';
+import { deleteImageFromStorage, evictMediaCacheKey } from './mediaStorage';
 import { createAppNotification } from './notificationService';
 import { sanitizeString, writeAuditLog } from './userService';
 
@@ -538,31 +548,120 @@ export async function blobToBoundedAudioDataUrl(blob: Blob): Promise<{
   };
 }
 
+export function canActorDeleteChatMessage(
+  actor: Pick<UserProfile, 'uid' | 'role'> | null | undefined,
+  message: Pick<ChatMessageRecord, 'senderUid'> | null | undefined
+): boolean {
+  if (!actor || !message) return false;
+  if (actor.role === 'super_admin') return true;
+  return Boolean(actor.uid && actor.uid === message.senderUid);
+}
+
+export function getMessageAttachments(message: ChatMessageRecord): ChatMessageAttachment[] {
+  if (Array.isArray(message.attachments) && message.attachments.length > 0) {
+    return message.attachments;
+  }
+  if (message.type === 'image' && (message.mediaDataUrl || message.mediaKey)) {
+    return [
+      {
+        id: 'legacy_media',
+        kind: 'image',
+        mediaDataUrl: message.mediaDataUrl || '',
+        ...(message.mediaKey ? { mediaKey: message.mediaKey } : {}),
+        ...(message.storageProvider ? { storageProvider: message.storageProvider } : {}),
+        mediaMimeType: message.mediaMimeType || 'image/webp',
+      },
+    ];
+  }
+  if (message.type === 'audio' && message.mediaDataUrl) {
+    return [
+      {
+        id: 'legacy_media',
+        kind: 'audio',
+        mediaDataUrl: message.mediaDataUrl,
+        mediaMimeType: message.mediaMimeType || 'audio/webm',
+        audioDurationSec: message.audioDurationSec || 1,
+      },
+    ];
+  }
+  return [];
+}
+
+function buildMessagePreviewText(msg: {
+  type: ChatMessageType;
+  body: string;
+  audioDurationSec?: number;
+  attachments?: ChatMessageAttachment[];
+}): string {
+  const cleanBody = (msg.body || '').trim();
+  const atts = Array.isArray(msg.attachments) ? msg.attachments : [];
+  if (atts.length > 1) {
+    const imgCount = atts.filter((a) => a.kind === 'image').length;
+    const audioCount = atts.filter((a) => a.kind === 'audio').length;
+    if (cleanBody) return cleanBody.slice(0, 140);
+    if (imgCount > 0 && audioCount > 0) return `📷 ${imgCount} صور و🎤 تسجيل صوتي`;
+    if (imgCount > 1) return `📷 ${imgCount} صور مرفقة`;
+    if (audioCount > 1) return `🎤 ${audioCount} رسائل صوتية`;
+  }
+  if (msg.type === 'image') {
+    return cleanBody || '📷 صورة مرفقة';
+  }
+  if (msg.type === 'audio') {
+    return cleanBody || `🎤 رسالة صوتية (${msg.audioDurationSec || 1} ث)`;
+  }
+  return cleanBody.slice(0, 140);
+}
+
 export async function sendChatMessage(params: {
   conversation: ConversationRecord;
   sender: UserProfile;
   type: ChatMessageType;
   body: string;
   mediaDataUrl?: string;
+  mediaKey?: string;
+  storageProvider?: 'firestore' | 'r2' | 'b2';
   mediaMimeType?: string;
   audioDurationSec?: number;
+  attachments?: ChatMessageAttachment[];
 }): Promise<void> {
   const { conversation, sender, type } = params;
+  const currentAuthUid = auth.currentUser?.uid || sender.uid;
   const recipientUid =
-    sender.uid === conversation.passengerUid
+    currentAuthUid === conversation.passengerUid
       ? conversation.driverUid
       : conversation.passengerUid;
 
   const cleanBody = sanitizeString(params.body, 2000);
   const mediaDataUrl = params.mediaDataUrl ? params.mediaDataUrl.trim() : '';
+  const mediaKey = params.mediaKey ? params.mediaKey.trim() : '';
+  const storageProvider: 'firestore' | 'r2' | 'b2' =
+    params.storageProvider || (mediaKey ? 'r2' : 'firestore');
   const mediaMimeType = sanitizeString(params.mediaMimeType || '', 60);
   const audioDurationSec = Math.max(0, Math.min(180, Math.trunc(params.audioDurationSec || 0)));
+  const cleanAttachments = Array.isArray(params.attachments)
+    ? params.attachments.slice(0, 6).map((att, idx) => ({
+        id: sanitizeString(att.id || `att_${idx}_${Date.now().toString(36)}`, 80),
+        kind: att.kind,
+        mediaDataUrl: att.mediaDataUrl ? att.mediaDataUrl.trim().slice(0, 200_000) : '',
+        ...(att.mediaKey ? { mediaKey: att.mediaKey.trim() } : {}),
+        ...(att.storageProvider ? { storageProvider: att.storageProvider } : {}),
+        mediaMimeType: sanitizeString(att.mediaMimeType || '', 60) || (att.kind === 'audio' ? 'audio/webm' : 'image/webp'),
+        ...(att.kind === 'audio'
+          ? { audioDurationSec: Math.max(0, Math.min(180, Math.trunc(att.audioDurationSec || 1))) }
+          : {}),
+      }))
+    : undefined;
 
-  if (type === 'text' && cleanBody.length === 0) {
+  const hasAttachments = Boolean(cleanAttachments && cleanAttachments.length > 0);
+
+  if (type === 'text' && cleanBody.length === 0 && !hasAttachments) {
     throw new Error('أدخل نص الرسالة أولاً.');
   }
-  if ((type === 'image' || type === 'audio') && !mediaDataUrl) {
+  if (type === 'image' && !mediaDataUrl && !mediaKey && !hasAttachments) {
     throw new Error('المرفق غير جاهز للإرسال.');
+  }
+  if (type === 'audio' && !mediaDataUrl && !hasAttachments) {
+    throw new Error('المرفق الصوتي غير جاهز للإرسال.');
   }
   if (mediaDataUrl.length > 295_000) {
     throw new Error('حجم المرفق يتجاوز الحد المسموح.');
@@ -570,8 +669,6 @@ export async function sendChatMessage(params: {
 
   const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
-
-  const currentAuthUid = auth.currentUser?.uid || sender.uid;
 
   const messagePayload: Omit<ChatMessageRecord, 'createdAt' | 'updatedAt'> = {
     id: msgId,
@@ -587,14 +684,16 @@ export async function sendChatMessage(params: {
     status: 'sent',
     deliveredAt: '',
     readAt: '',
+    ...(mediaKey ? { mediaKey, storageProvider } : {}),
+    ...(hasAttachments ? { attachments: cleanAttachments } : {}),
   };
 
-  const previewText =
-    type === 'image'
-      ? cleanBody || '📷 صورة مرفقة'
-      : type === 'audio'
-      ? `🎤 رسالة صوتية (${audioDurationSec || 1} ث)`
-      : cleanBody.slice(0, 140);
+  const previewText = buildMessagePreviewText({
+    type,
+    body: cleanBody,
+    audioDurationSec,
+    attachments: cleanAttachments,
+  });
 
   const isSenderPassenger = currentAuthUid === conversation.passengerUid;
   const nextUnreadPassenger = isSenderPassenger
@@ -717,7 +816,7 @@ export async function sendChatMessage(params: {
   void createAppNotification({
     recipientUid,
     recipientRole: isSenderPassenger ? 'driver' : 'passenger',
-    senderUid: sender.uid,
+    senderUid: currentAuthUid,
     senderName: sender.fullName,
     type: 'chat_message',
     title: `رسالة جديدة من ${sender.fullName}`,
@@ -768,6 +867,286 @@ export async function markConversationMessagesRead(
   } catch {
     // Non-blocking read receipt sync
   }
+}
+
+async function syncConversationLastMessageSummary(
+  conversation: ConversationRecord,
+  remainingMessages?: ChatMessageRecord[]
+): Promise<void> {
+  try {
+    let sourceList = remainingMessages;
+    if (!sourceList) {
+      const q = query(
+        collection(db, 'conversations', conversation.id, 'messages'),
+        orderBy('createdAt', 'desc'),
+        limit(1)
+      );
+      const snap = await getDocs(q);
+      sourceList = snap.docs.map((d) =>
+        normalizeMessageDoc(d.data() as Record<string, unknown>, d.id)
+      );
+    }
+
+    const sorted = [...sourceList].sort((a, b) => {
+      const tA = new Date(parseTimestampField(a.createdAt) || 0).getTime();
+      const tB = new Date(parseTimestampField(b.createdAt) || 0).getTime();
+      return tB - tA;
+    });
+    const latest = sorted[0] ?? null;
+    const nowIso = new Date().toISOString().slice(0, 40);
+
+    const preview = latest
+      ? sanitizeString(
+          buildMessagePreviewText({
+            type: latest.type,
+            body: latest.body,
+            audioDurationSec: latest.audioDurationSec,
+            attachments: latest.attachments,
+          }),
+          200
+        )
+      : 'لا توجد رسائل بعد';
+    const nextType: ChatMessageType = latest ? latest.type : 'text';
+    const nextSenderUid = latest ? latest.senderUid : conversation.lastSenderUid;
+    const nextLastAt = latest
+      ? (parseTimestampField(latest.createdAt) || nowIso).slice(0, 40)
+      : nowIso;
+
+    await updateDoc(doc(db, 'conversations', conversation.id), {
+      lastMessagePreview: preview,
+      lastMessageType: nextType,
+      lastSenderUid: nextSenderUid,
+      lastMessageAt: nextLastAt,
+      updatedAt: serverTimestamp(),
+    });
+
+    await upsertCachedConversation({
+      ...conversation,
+      lastMessagePreview: preview,
+      lastMessageType: nextType,
+      lastSenderUid: nextSenderUid,
+      lastMessageAt: nextLastAt,
+      updatedAt: nowIso,
+    }).catch(() => {});
+  } catch {
+    // Non-blocking conversation summary sync
+  }
+}
+
+export async function deleteChatMessage(params: {
+  conversation: ConversationRecord;
+  actor: UserProfile;
+  message: ChatMessageRecord;
+  remainingMessages?: ChatMessageRecord[];
+}): Promise<{ deletedCloudKeys: string[] }> {
+  const { conversation, actor, message, remainingMessages } = params;
+  if (!canActorDeleteChatMessage(actor, message)) {
+    throw new Error('لا تملك صلاحية حذف هذه الرسالة. الحذف متاح لصاحب الرسالة أو المشرف العام فقط.');
+  }
+  if (!navigator.onLine || !auth.currentUser) {
+    throw new Error('يتطلب حذف الرسالة أو مرفقاتها اتصالاً بالإنترنت لضمان إزالتها من التخزين السحابي.');
+  }
+
+  // Collect all cloud storage references belonging to this message
+  const cloudRefs: Array<{ key: string; provider?: 'firestore' | 'r2' | 'b2' }> = [];
+  if (message.mediaKey) {
+    cloudRefs.push({ key: message.mediaKey, provider: message.storageProvider });
+  }
+  if (Array.isArray(message.attachments)) {
+    for (const att of message.attachments) {
+      if (att.mediaKey && !cloudRefs.some((r) => r.key === att.mediaKey)) {
+        cloudRefs.push({ key: att.mediaKey, provider: att.storageProvider });
+      }
+    }
+  }
+
+  // Delete cloud storage objects BEFORE deleting Firestore doc so server can verify ownership
+  const deletedCloudKeys: string[] = [];
+  for (const ref of cloudRefs) {
+    await deleteImageFromStorage(ref.key, ref.provider, {
+      messageId: message.id,
+      strict: true,
+    });
+    await evictMediaCacheKey(ref.key);
+    deletedCloudKeys.push(ref.key);
+  }
+
+  const msgPath = `conversations/${conversation.id}/messages/${message.id}`;
+  try {
+    await deleteDoc(doc(db, 'conversations', conversation.id, 'messages', message.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, msgPath);
+  }
+
+  await deleteCachedMessage(message.id).catch(() => {});
+  await syncConversationLastMessageSummary(conversation, remainingMessages);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('alawayn:messages-changed'));
+    window.dispatchEvent(new Event('alawayn:conversations-changed'));
+  }
+
+  const itemKind =
+    message.type === 'image'
+      ? 'صورة'
+      : message.type === 'audio'
+      ? 'تسجيل صوتي'
+      : 'رسالة نصية';
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'chat_message_deleted',
+    targetType: 'chat_message',
+    targetId: message.id,
+    previousValue: `${conversation.id} | ${itemKind}${cloudRefs.length ? ` | ${cloudRefs.length} ملف` : ''}`.slice(0, 200),
+    newValue: actor.role === 'super_admin' && actor.uid !== message.senderUid
+      ? 'deleted_by_admin'
+      : 'deleted_by_sender',
+  }).catch(() => {});
+
+  return { deletedCloudKeys };
+}
+
+export async function deleteChatMessageAttachment(params: {
+  conversation: ConversationRecord;
+  actor: UserProfile;
+  message: ChatMessageRecord;
+  attachmentId: string;
+  remainingMessages?: ChatMessageRecord[];
+}): Promise<{ messageDeleted: boolean; deletedCloudKeys: string[] }> {
+  const { conversation, actor, message, attachmentId, remainingMessages } = params;
+  if (!canActorDeleteChatMessage(actor, message)) {
+    throw new Error('لا تملك صلاحية حذف هذا المرفق. الحذف متاح لصاحب الرسالة أو المشرف العام فقط.');
+  }
+  if (!navigator.onLine || !auth.currentUser) {
+    throw new Error('يتطلب حذف المرفق اتصالاً بالإنترنت لضمان إزالته من التخزين السحابي.');
+  }
+
+  const currentAttachments = getMessageAttachments(message);
+  const target = currentAttachments.find((a) => a.id === attachmentId);
+  if (!target) {
+    throw new Error('المرفق المطلوب حذفه غير موجود.');
+  }
+
+  const hasTextBody = (message.body || '').trim().length > 0;
+  const isMultiAttachment = Array.isArray(message.attachments) && message.attachments.length > 1;
+
+  // If this is the only item in the message and there is no text caption, delete the entire message
+  if (!isMultiAttachment && !hasTextBody) {
+    const res = await deleteChatMessage({
+      conversation,
+      actor,
+      message,
+      remainingMessages,
+    });
+    return { messageDeleted: true, deletedCloudKeys: res.deletedCloudKeys };
+  }
+
+  // Delete target cloud file FIRST while Firestore doc still lists it for server verification
+  const deletedCloudKeys: string[] = [];
+  if (target.mediaKey) {
+    await deleteImageFromStorage(target.mediaKey, target.storageProvider, {
+      messageId: message.id,
+      strict: true,
+    });
+    await evictMediaCacheKey(target.mediaKey);
+    deletedCloudKeys.push(target.mediaKey);
+  }
+
+  const msgRef = doc(db, 'conversations', conversation.id, 'messages', message.id);
+  const msgPath = `conversations/${conversation.id}/messages/${message.id}`;
+  const nowIso = new Date().toISOString();
+  let updatedMessage: ChatMessageRecord;
+
+  if (isMultiAttachment) {
+    const nextAttachments = message.attachments!.filter((a) => a.id !== attachmentId);
+    const hasAudio = nextAttachments.some((a) => a.kind === 'audio');
+    const hasImage = nextAttachments.some((a) => a.kind === 'image');
+    const nextType: ChatMessageType = hasImage
+      ? 'image'
+      : hasAudio
+      ? 'audio'
+      : 'text';
+    try {
+      await updateDoc(msgRef, {
+        type: nextType,
+        attachments: nextAttachments,
+        mediaDataUrl: '',
+        mediaMimeType: nextAttachments[0]?.mediaMimeType || '',
+        audioDurationSec: nextAttachments[0]?.kind === 'audio' ? (nextAttachments[0].audioDurationSec || 1) : 0,
+        mediaKey: deleteField(),
+        storageProvider: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, msgPath);
+    }
+    updatedMessage = {
+      ...message,
+      type: nextType,
+      attachments: nextAttachments,
+      mediaDataUrl: '',
+      mediaKey: undefined,
+      storageProvider: undefined,
+      mediaMimeType: nextAttachments[0]?.mediaMimeType || '',
+      audioDurationSec: nextAttachments[0]?.kind === 'audio' ? (nextAttachments[0].audioDurationSec || 1) : 0,
+      updatedAt: nowIso,
+    };
+  } else {
+    // Single media attachment alongside text caption -> keep text message cleanly
+    try {
+      await updateDoc(msgRef, {
+        type: 'text',
+        mediaDataUrl: '',
+        mediaMimeType: '',
+        audioDurationSec: 0,
+        mediaKey: deleteField(),
+        storageProvider: deleteField(),
+        attachments: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, msgPath);
+    }
+    updatedMessage = {
+      ...message,
+      type: 'text',
+      mediaDataUrl: '',
+      mediaKey: undefined,
+      storageProvider: undefined,
+      mediaMimeType: '',
+      audioDurationSec: 0,
+      attachments: undefined,
+      updatedAt: nowIso,
+    };
+  }
+
+  await upsertCachedMessage(updatedMessage).catch(() => {});
+  const nextList = remainingMessages
+    ? remainingMessages.map((m) => (m.id === message.id ? updatedMessage : m))
+    : undefined;
+  await syncConversationLastMessageSummary(conversation, nextList);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('alawayn:messages-changed'));
+    window.dispatchEvent(new Event('alawayn:conversations-changed'));
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    actionType: 'chat_attachment_deleted',
+    targetType: 'chat_message',
+    targetId: message.id,
+    previousValue: `${conversation.id} | ${target.kind === 'image' ? 'صورة' : 'تسجيل صوتي'} | ${attachmentId}`.slice(0, 200),
+    newValue: actor.role === 'super_admin' && actor.uid !== message.senderUid
+      ? 'attachment_deleted_by_admin'
+      : 'attachment_deleted_by_sender',
+  }).catch(() => {});
+
+  return { messageDeleted: false, deletedCloudKeys };
 }
 
 export async function submitChatReport(params: {
@@ -900,4 +1279,153 @@ export async function reviewChatReport(
     previousValue: report.status,
     newValue: `${nextStatus}: ${cleanNote}`,
   }).catch(() => {});
+}
+
+/**
+ * Fetches every message in a conversation using cursor pagination so long threads
+ * (>150 messages) are copied verbatim without dropping a single message or character.
+ */
+export async function fetchAllConversationMessages(
+  conversationId: string,
+  fallbackMessages: ChatMessageRecord[] = []
+): Promise<ChatMessageRecord[]> {
+  if (!conversationId) return [];
+
+  const sortAsc = (items: ChatMessageRecord[]) =>
+    [...items].sort((a, b) => {
+      const tA = new Date(parseTimestampField(a.createdAt) || 0).getTime();
+      const tB = new Date(parseTimestampField(b.createdAt) || 0).getTime();
+      if (tA !== tB) return tA - tB;
+      return a.id.localeCompare(b.id);
+    });
+
+  if (!navigator.onLine || !auth.currentUser) {
+    const cached = await getCachedMessagesList(conversationId).catch(() => []);
+    const map = new Map<string, ChatMessageRecord>();
+    for (const m of cached) map.set(m.id, m);
+    for (const m of fallbackMessages) map.set(m.id, m);
+    return sortAsc(Array.from(map.values()));
+  }
+
+  const pageSize = 200;
+  const maxPages = 50;
+  const byId = new Map<string, ChatMessageRecord>();
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+
+  try {
+    for (let page = 0; page < maxPages; page += 1) {
+      const q: Query<DocumentData> = lastDoc
+        ? query(
+            collection(db, 'conversations', conversationId, 'messages'),
+            orderBy('createdAt', 'asc'),
+            startAfter(lastDoc),
+            limit(pageSize)
+          )
+        : query(
+            collection(db, 'conversations', conversationId, 'messages'),
+            orderBy('createdAt', 'asc'),
+            limit(pageSize)
+          );
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      if (snap.empty) break;
+
+      for (const d of snap.docs) {
+        const normalized = normalizeMessageDoc(d.data() as Record<string, unknown>, d.id);
+        byId.set(normalized.id, normalized);
+      }
+
+      if (snap.docs.length < pageSize) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+
+    // Merge any unsynced local messages not yet on server
+    for (const m of fallbackMessages) {
+      if (!byId.has(m.id)) {
+        byId.set(m.id, m);
+      }
+    }
+
+    return sortAsc(Array.from(byId.values()));
+  } catch (error) {
+    const errCode =
+      typeof (error as { code?: unknown } | null)?.code === 'string'
+        ? String((error as { code?: string }).code).toLowerCase()
+        : '';
+    if (errCode.includes('permission-denied')) {
+      handleFirestoreError(error, OperationType.LIST, `conversations/${conversationId}/messages`);
+    }
+    const cached = await getCachedMessagesList(conversationId).catch(() => []);
+    for (const m of cached) if (!byId.has(m.id)) byId.set(m.id, m);
+    for (const m of fallbackMessages) if (!byId.has(m.id)) byId.set(m.id, m);
+    return sortAsc(Array.from(byId.values()));
+  }
+}
+
+/**
+ * Formats an entire conversation into a verbatim UTF-8 plain-text transcript
+ * without slicing, stripping, or altering a single character of any message body.
+ */
+export function formatFullChatTranscript(
+  conversation: ConversationRecord,
+  messages: ChatMessageRecord[]
+): string {
+  const formatFullTimestamp = (val: unknown): string => {
+    const iso = parseTimestampField(val);
+    if (!iso) return 'غير محدد';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('ar-YE', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  };
+
+  const lines: string[] = [
+    `محادثة كاملة — ${conversation.passengerName} ↔ ${conversation.driverName} (${conversation.driverCode})`,
+    `تاريخ النسخ: ${formatFullTimestamp(new Date().toISOString())}`,
+    `عدد الرسائل: ${messages.length}`,
+    '========================================',
+  ];
+
+  if (messages.length === 0) {
+    lines.push('(لا توجد رسائل في هذه المحادثة)');
+    return lines.join('\n');
+  }
+
+  for (const m of messages) {
+    const header = `[${formatFullTimestamp(m.createdAt)}] ${m.senderName || m.senderUid}:`;
+    const bodyParts: string[] = [];
+
+    const atts = getMessageAttachments(m);
+    const imgCount = atts.filter((a) => a.kind === 'image').length;
+    const audioAtts = atts.filter((a) => a.kind === 'audio');
+
+    if (imgCount === 1) {
+      bodyParts.push('[صورة مرفقة]');
+    } else if (imgCount > 1) {
+      bodyParts.push(`[${imgCount} صور مرفقة]`);
+    }
+
+    for (const aud of audioAtts) {
+      bodyParts.push(`[رسالة صوتية — ${Math.max(1, Math.round(aud.audioDurationSec || 1))} ثانية]`);
+    }
+
+    if (typeof m.body === 'string' && m.body.length > 0) {
+      bodyParts.push(m.body);
+    }
+
+    if (bodyParts.length === 0) {
+      bodyParts.push('(رسالة فارغة)');
+    }
+
+    lines.push('');
+    lines.push(header);
+    lines.push(bodyParts.join('\n'));
+  }
+
+  return lines.join('\n');
 }

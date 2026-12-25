@@ -1,0 +1,15 @@
+name = "alawayn-r2-worker"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+# ربط حاوية R2 الخاصة مباشرة بدون أي مفاتيح API سرية
+[[r2_buckets]]
+binding = "ALA_WAYN_MEDIA"
+bucket_name = "alawayn-media-private"
+
+[vars]
+FIREBASE_PROJECT_ID = "deep-acronym-65zxv"
+FIRESTORE_DATABASE_ID = "ai-studio-a4712b0e-d5fd-4d91-bc91-bdd2110d4c0e"
+SUPER_ADMIN_EMAIL = "eng.shayea@gmail.com"
+# أضف نطاقات التطبيق المسموح لها فقط (مفصولة بفاصلة، بدون * نهائياً)
+ALLOWED_ORIGINS = "https://ais-dev-zqkeux57nkyfxc2aj2xxao-95580268701.europe-west3.run.app,https://ais-pre-zqkeux57nkyfxc2aj2xxao-95580268701.europe-west3.run.app,http://localhost:3000"

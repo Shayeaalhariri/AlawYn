@@ -102,6 +102,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
   const [authUnauthorizedDomain, setAuthUnauthorizedDomain] = useState<string | null>(null);
   const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
+  const [scheduleTick, setScheduleTick] = useState(0);
 
   const firebaseUser = useFirebaseAuthUser();
   const isFirebaseAuthenticated = Boolean(firebaseUser);
@@ -137,6 +138,13 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
     );
     return unsubscribe;
   }, [isFirebaseAuthenticated]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setScheduleTick((t) => t + 1);
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const handleCopyDomain = async (domain: string) => {
     try {
@@ -175,6 +183,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
   );
 
   const rankedMatches = useMemo(() => {
+    void scheduleTick;
     return rankDriversForPassenger({
       drivers,
       locations: driverLocations,
@@ -183,7 +192,7 @@ export const BusMapView: React.FC<BusMapViewProps> = ({
       destAreaId: undefined,
       routeDistanceKm: null,
     });
-  }, [drivers, driverLocations, userPoint, areaFilter, location.matchedArea?.id]);
+  }, [drivers, driverLocations, userPoint, areaFilter, location.matchedArea?.id, scheduleTick]);
 
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

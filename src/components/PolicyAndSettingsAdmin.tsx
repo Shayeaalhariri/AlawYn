@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, Loader2, Save, Settings } from 'lucide-react';
+import { CheckCircle2, Cloud, FileText, FlaskConical, Loader2, Save, Settings, XCircle } from 'lucide-react';
+import {
+  fetchMediaStorageStatus,
+  runB2SelfTest,
+  type B2SelfTestResult,
+  type MediaStorageStatus,
+} from '../services/b2MediaService';
+import { isR2Configured } from '../services/r2MediaService';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_USAGE_POLICY,
@@ -9,17 +16,30 @@ import {
   savePolicy,
 } from '../services/userService';
 import type { AppSettings, PolicyDocument, UserProfile } from '../types';
+import { DatabaseStorageMonitorPanel } from './DatabaseStorageMonitorPanel';
+import { MediaPermissionsAdminPanel } from './MediaPermissionsAdminPanel';
+import { SyncStatusBar } from './SyncStatusBar';
 
 interface PolicyAndSettingsAdminProps {
   currentUser: UserProfile;
   isOnline: boolean;
+  pendingCount?: number;
+  lastSyncAt?: string | null;
+  isSyncing?: boolean;
+  onManualSync?: () => void;
   onPolicyUpdated: (policy: PolicyDocument) => void;
+  onSettingsUpdated?: (settings: AppSettings) => void;
 }
 
 export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
   currentUser,
   isOnline,
+  pendingCount = 0,
+  lastSyncAt = null,
+  isSyncing = false,
+  onManualSync,
   onPolicyUpdated,
+  onSettingsUpdated,
 }) => {
   const isSuperAdmin = currentUser.role === 'super_admin';
   const [policy, setPolicy] = useState<PolicyDocument>(DEFAULT_USAGE_POLICY);
@@ -30,18 +50,23 @@ export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
   const [bumpVersion, setBumpVersion] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mediaStatus, setMediaStatus] = useState<MediaStorageStatus | null>(null);
+  const [testingB2, setTestingB2] = useState(false);
+  const [b2TestResult, setB2TestResult] = useState<B2SelfTestResult | null>(null);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const [p, s] = await Promise.all([
+        const [p, s, m] = await Promise.all([
           fetchPolicy('usage_policy'),
           isSuperAdmin ? fetchAppSettings() : Promise.resolve(DEFAULT_APP_SETTINGS),
+          isSuperAdmin ? fetchMediaStorageStatus(true) : Promise.resolve(null),
         ]);
         if (mounted) {
           setPolicy(p);
           setSettings(s);
+          setMediaStatus(m);
         }
       } catch (err) {
         if (mounted) {
@@ -55,6 +80,26 @@ export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
       mounted = false;
     };
   }, [isSuperAdmin]);
+
+  const handleRunB2Test = async () => {
+    setTestingB2(true);
+    setB2TestResult(null);
+    setErrorMsg(null);
+    try {
+      const result = await runB2SelfTest();
+      setB2TestResult(result);
+      const refreshed = await fetchMediaStorageStatus(true);
+      setMediaStatus(refreshed);
+    } catch (err) {
+      setB2TestResult({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ اختبار Backblaze B2.',
+        steps: [],
+      });
+    } finally {
+      setTestingB2(false);
+    }
+  };
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,9 +136,11 @@ export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
         cityDefault: settings.cityDefault,
         allowDriverSelfRegister: settings.allowDriverSelfRegister,
         maintenanceMode: settings.maintenanceMode,
+        showPricesPublicly: Boolean(settings.showPricesPublicly),
         supportPhone: settings.supportPhone,
       });
       setSettings(saved);
+      onSettingsUpdated?.(saved);
       setFeedback('تم حفظ إعدادات التطبيق العامة وتحديث سجل التدقيق.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الإعدادات.');
@@ -247,6 +294,20 @@ export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
               />
               <span>تفعيل وضع الصيانة المؤقت</span>
             </label>
+
+            <label className="flex items-center gap-2.5 min-h-[44px] text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.showPricesPublicly)}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, showPricesPublicly: e.target.checked }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+              />
+              <span>
+                إظهار الأسعار للركاب وفي العرض العام (موقوف مؤقتاً: يظهر «يُحدد السعر عبر السائق»)
+              </span>
+            </label>
           </div>
 
           <button
@@ -262,6 +323,104 @@ export const PolicyAndSettingsAdmin: React.FC<PolicyAndSettingsAdminProps> = ({
             <span>حفظ الإعدادات العامة</span>
           </button>
         </form>
+      )}
+
+      {isSuperAdmin && <MediaPermissionsAdminPanel currentUser={currentUser} isOnline={isOnline} />}
+
+      {isSuperAdmin && <DatabaseStorageMonitorPanel isOnline={isOnline} />}
+
+      {isSuperAdmin && onManualSync && (
+        <SyncStatusBar
+          isOnline={isOnline}
+          pendingCount={pendingCount}
+          lastSyncAt={lastSyncAt}
+          isSyncing={isSyncing}
+          onManualSync={onManualSync}
+        />
+      )}
+
+      {isSuperAdmin && (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                <Cloud className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  تخزين الصور والمرفقات (Backblaze B2 / Cloudflare R2)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  الروابط المؤقتة صالحة لمدة 5 دقائق وتُصدر فقط بعد التحقق من صلاحيات Firebase.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={testingB2 || !isOnline}
+              onClick={handleRunB2Test}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-teal-300 dark:border-teal-700 bg-teal-50/70 dark:bg-teal-950/40 px-4 py-2 text-xs font-bold text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-50 whitespace-nowrap"
+            >
+              {testingB2 ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FlaskConical className="h-4 w-4" />
+              )}
+              <span>{testingB2 ? 'جارٍ الاختبار...' : 'اختبار Backblaze B2'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-1">
+              <p className="text-slate-500 dark:text-slate-400">Backblaze B2 (الإعدادات)</p>
+              <p className="font-bold text-slate-900 dark:text-white">
+                {mediaStatus?.b2Configured ? 'مضبوطة على الخادم' : 'غير مضبوطة بعد'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-1">
+              <p className="text-slate-500 dark:text-slate-400">تفعيل الإنتاج (B2_ENABLED)</p>
+              <p className="font-bold text-slate-900 dark:text-white">
+                {mediaStatus?.b2Enabled ? 'مفعّل للإنتاج' : 'معطّل (قيد الاختبار)'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-1">
+              <p className="text-slate-500 dark:text-slate-400">Cloudflare R2 (الربط السابق)</p>
+              <p className="font-bold text-slate-900 dark:text-white">
+                {isR2Configured() ? 'مضبوط ومتاح' : 'محفوظ كخيار احتياطي'}
+              </p>
+            </div>
+          </div>
+
+          {b2TestResult && (
+            <div
+              className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                b2TestResult.ok
+                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                  : 'border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+              }`}
+            >
+              <p className="font-bold">
+                {b2TestResult.ok
+                  ? 'نجح اختبار التخزين والاسترجاع والاستبدال والحذف في Backblaze B2.'
+                  : b2TestResult.error || 'تعذر إتمام اختبار Backblaze B2.'}
+              </p>
+              {b2TestResult.steps.length > 0 && (
+                <ul className="space-y-1.5 pt-1">
+                  {b2TestResult.steps.map((step, i) => (
+                    <li key={`${step.name}-${i}`} className="flex items-start gap-2">
+                      {step.ok ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      )}
+                      <span>{step.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

@@ -33,12 +33,17 @@ export function sanitizePhoneDigits(phone: string | undefined | null): string {
     return '';
   }
 
-  // Local Yemen mobile numbers (9 digits starting with 7)
+  // Local Yemen mobile numbers (9 digits starting with 7, 07, or 96707)
   if (digits.length === 9 && digits.startsWith('7')) {
-    return `967${digits}`;
+    digits = `967${digits}`;
+  } else if (digits.length === 10 && digits.startsWith('07')) {
+    digits = `967${digits.slice(1)}`;
+  } else if (digits.length === 13 && digits.startsWith('96707')) {
+    digits = `967${digits.slice(4)}`;
   }
-  if (digits.length === 10 && digits.startsWith('07')) {
-    return `967${digits.slice(1)}`;
+
+  if (/^0+$/.test(digits) || /^(967)?[0-9]0{6,}$/.test(digits)) {
+    return '';
   }
 
   return digits;

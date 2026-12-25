@@ -38,6 +38,7 @@ import {
   upsertCachedMessage,
 } from '../lib/offlineDb';
 import {
+  SHOW_PRICES_PUBLICLY,
   type AppSettings,
   type AuditLogEntry,
   type AuthProviderType,
@@ -80,7 +81,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   cityDefault: 'عدن',
   allowDriverSelfRegister: true,
   maintenanceMode: false,
-  supportPhone: '+967770000000',
+  showPricesPublicly: SHOW_PRICES_PUBLICLY,
+  supportPhone: '',
   updatedBy: 'system',
 };
 
@@ -522,7 +524,14 @@ export async function acceptUsagePolicy(
 
 export async function updateOwnProfile(
   current: UserProfile,
-  updates: { fullName: string; phone: string; address: string; phoneVerified?: boolean }
+  updates: {
+    fullName: string;
+    phone: string;
+    address: string;
+    phoneVerified?: boolean;
+    avatarKey?: string;
+    avatarMimeType?: string;
+  }
 ): Promise<{ profile: UserProfile; synced: boolean }> {
   const err = validateUserInput({
     fullName: updates.fullName,
@@ -542,6 +551,14 @@ export async function updateOwnProfile(
       : phoneChanged
       ? false
       : current.phoneVerified;
+  const avatarUpdateIncluded = typeof updates.avatarKey === 'string';
+  const nextAvatarKey = avatarUpdateIncluded
+    ? sanitizeString(updates.avatarKey || '', 260)
+    : current.avatarKey;
+  const nextAvatarMimeType =
+    typeof updates.avatarMimeType === 'string'
+      ? sanitizeString(updates.avatarMimeType, 60)
+      : current.avatarMimeType;
 
   const updated: UserProfile = {
     ...current,
@@ -549,6 +566,7 @@ export async function updateOwnProfile(
     phone: normalizedPhone,
     address: cleanAddress,
     phoneVerified: nextPhoneVerified,
+    ...(avatarUpdateIncluded ? { avatarKey: nextAvatarKey, avatarMimeType: nextAvatarMimeType || '' } : {}),
   };
 
   if (!navigator.onLine || !auth.currentUser) {
@@ -565,6 +583,18 @@ export async function updateOwnProfile(
     });
     await saveOfflineSession(updated);
     return { profile: updated, synced: false };
+  }
+
+  const firestorePatch: Record<string, unknown> = {
+    fullName: cleanFullName,
+    phone: normalizedPhone,
+    address: cleanAddress,
+    phoneVerified: nextPhoneVerified,
+    updatedAt: serverTimestamp(),
+  };
+  if (avatarUpdateIncluded) {
+    firestorePatch.avatarKey = nextAvatarKey || '';
+    firestorePatch.avatarMimeType = nextAvatarMimeType || '';
   }
 
   const path = `users/${current.uid}`;
@@ -597,13 +627,7 @@ export async function updateOwnProfile(
           }
         }
 
-        tx.update(userRef, {
-          fullName: cleanFullName,
-          phone: normalizedPhone,
-          address: cleanAddress,
-          phoneVerified: nextPhoneVerified,
-          updatedAt: serverTimestamp(),
-        });
+        tx.update(userRef, firestorePatch);
 
         if (!newRegSnap.exists()) {
           tx.set(newRegRef, {
@@ -628,13 +652,7 @@ export async function updateOwnProfile(
         }
       });
     } else {
-      await updateDoc(doc(db, 'users', current.uid), {
-        fullName: cleanFullName,
-        phone: normalizedPhone,
-        address: cleanAddress,
-        phoneVerified: nextPhoneVerified,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'users', current.uid), firestorePatch);
     }
   } catch (error) {
     if (error instanceof Error && error.message === DUPLICATE_PHONE_MSG) {
@@ -649,6 +667,48 @@ export async function updateOwnProfile(
   await saveOfflineSession(updated);
   await setLastSyncTime(new Date().toISOString());
   return { profile: updated, synced: true };
+}
+
+export async function updateOwnAvatar(
+  current: UserProfile,
+  avatar: {
+    avatarKey: string;
+    avatarMimeType: string;
+    storageProvider?: 'firestore' | 'r2' | 'b2';
+  }
+): Promise<UserProfile> {
+  const cleanKey = sanitizeString(avatar.avatarKey || '', 260);
+  const cleanMime = sanitizeString(avatar.avatarMimeType || '', 60);
+  const updated: UserProfile = {
+    ...current,
+    avatarKey: cleanKey,
+    avatarMimeType: cleanMime,
+    ...(avatar.storageProvider ? { storageProvider: avatar.storageProvider } : {}),
+  };
+
+  if (!navigator.onLine || !auth.currentUser) {
+    throw new Error('تحديث الصورة الشخصية يتطلب اتصالاً نشطاً بالإنترنت.');
+  }
+
+  const patch: Record<string, unknown> = {
+    avatarKey: cleanKey,
+    avatarMimeType: cleanMime,
+    updatedAt: serverTimestamp(),
+  };
+  if (avatar.storageProvider) {
+    patch.storageProvider = avatar.storageProvider;
+  }
+
+  const path = `users/${current.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', current.uid), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await saveOfflineSession(updated);
+  await setLastSyncTime(new Date().toISOString());
+  return updated;
 }
 
 export async function fetchPolicy(policyId = 'usage_policy'): Promise<PolicyDocument> {
@@ -1074,14 +1134,29 @@ export async function fetchAppSettings(): Promise<AppSettings> {
   try {
     const snap = await getDoc(doc(db, 'app_settings', 'global'));
     if (snap.exists()) {
-      const data = snap.data() as AppSettings;
+      const raw = snap.data() as AppSettings;
+      const data: AppSettings = {
+        ...raw,
+        showPricesPublicly:
+          typeof raw.showPricesPublicly === 'boolean'
+            ? raw.showPricesPublicly
+            : SHOW_PRICES_PUBLICLY,
+      };
       await cacheAppSettings(data);
       return data;
     }
     return DEFAULT_APP_SETTINGS;
   } catch (_error) {
     const cached = await getCachedAppSettings();
-    if (cached) return cached;
+    if (cached) {
+      return {
+        ...cached,
+        showPricesPublicly:
+          typeof cached.showPricesPublicly === 'boolean'
+            ? cached.showPricesPublicly
+            : SHOW_PRICES_PUBLICLY,
+      };
+    }
     return DEFAULT_APP_SETTINGS;
   }
 }
@@ -1095,6 +1170,7 @@ export async function saveAppSettings(
     cityDefault: sanitizeString(settings.cityDefault, 80) || 'عدن',
     allowDriverSelfRegister: settings.allowDriverSelfRegister,
     maintenanceMode: settings.maintenanceMode,
+    showPricesPublicly: Boolean(settings.showPricesPublicly ?? SHOW_PRICES_PUBLICLY),
     supportPhone: sanitizeString(settings.supportPhone, 20),
     updatedBy: actor.uid,
   };
@@ -1551,6 +1627,7 @@ async function executePendingSyncQueue(uid: string): Promise<{
               128
             );
             const safeSenderName = ensureReplayMinLen(msg.senderName, 2, 'مستخدم على وين', 100);
+            const safeMediaKey = sanitizeString(String(msg.mediaKey ?? ''), 260);
             const safeMsgPayload = {
               id: msgId,
               conversationId: convId,
@@ -1565,6 +1642,13 @@ async function executePendingSyncQueue(uid: string): Promise<{
               status: 'sent' as const,
               deliveredAt: '',
               readAt: '',
+              ...(safeMediaKey
+                ? {
+                    mediaKey: safeMediaKey,
+                    storageProvider:
+                      msg.storageProvider === 'b2' ? ('b2' as const) : ('r2' as const),
+                  }
+                : {}),
             };
 
             const batch = writeBatch(db);

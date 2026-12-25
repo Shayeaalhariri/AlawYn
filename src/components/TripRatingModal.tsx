@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Smartphone, Star, UserCheck, X } from 'lucide-react';
+import { usePriceVisibility } from '../contexts/PriceVisibilityContext';
 import { formatFirestoreErrorMessageAr } from '../lib/firebase';
 import { submitTripRating } from '../services/ratingService';
-import type { TripRatingRecord, TripRecord, UserProfile } from '../types';
+import {
+  APP_CURRENCY_LABEL_AR,
+  HIDDEN_PRICE_LABEL_AR,
+  type TripRatingRecord,
+  type TripRecord,
+  type UserProfile,
+} from '../types';
 
 interface TripRatingModalProps {
   profile: UserProfile;
@@ -25,6 +32,7 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
   onClose,
   onSubmitted,
 }) => {
+  const { canViewAllPrices } = usePriceVisibility();
   const [driverStars, setDriverStars] = useState(5);
   const [appStars, setAppStars] = useState(5);
   const [comment, setComment] = useState('');
@@ -91,7 +99,11 @@ export const TripRatingModal: React.FC<TripRatingModalProps> = ({
             <div className="text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2 font-mono-tabular">
               <span>الكابتن: {trip.driverName} ({trip.driverCode})</span>
               <span aria-hidden="true">·</span>
-              <span>الأجرة: {trip.fareYer.toLocaleString('en-US')} ر.ي</span>
+              <span>
+                {canViewAllPrices
+                  ? `الأجرة: ${trip.fareYer.toLocaleString('en-US')} ${APP_CURRENCY_LABEL_AR}`
+                  : HIDDEN_PRICE_LABEL_AR}
+              </span>
             </div>
           </div>
 

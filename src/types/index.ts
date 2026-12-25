@@ -65,6 +65,10 @@ export interface UserProfile {
   authProvider: AuthProviderType;
   policyAcceptedVersion: number;
   policyAcceptedAt: string;
+  avatarKey?: string;
+  avatarMimeType?: string;
+  avatarUrl?: string;
+  storageProvider?: 'firestore' | 'r2' | 'b2';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -104,15 +108,77 @@ export interface AuditLogEntry {
   createdAt?: unknown;
 }
 
+export const SHOW_PRICES_PUBLICLY = false;
+export const APP_CURRENCY_LABEL_AR = 'ر.ي';
+export const APP_CURRENCY_FULL_AR = 'ريال يمني';
+export const HIDDEN_PRICE_LABEL_AR = 'يُحدد السعر عبر السائق';
+export const DRIVER_PRICE_MIN = 1;
+export const DRIVER_PRICE_MAX = 1_000_000;
+
 export interface AppSettings {
   id: string;
   cityDefault: string;
   allowDriverSelfRegister: boolean;
   maintenanceMode: boolean;
+  showPricesPublicly?: boolean;
   supportPhone: string;
   updatedBy: string;
   updatedAt?: unknown;
 }
+
+export type MediaOverrideMode = 'inherit' | 'allow' | 'deny';
+export type MediaUploadContext =
+  | 'profile_avatar'
+  | 'chat_image'
+  | 'vehicle_photo'
+  | 'driver_personal_photo';
+
+export interface RoleMediaPolicy {
+  uploadMode: MediaOverrideMode;
+  downloadMode: MediaOverrideMode;
+}
+
+export interface MediaPolicySettings {
+  id: string;
+  globalAllowUpload: boolean;
+  globalAllowDownload: boolean;
+  rolePolicies: Record<UserRole, RoleMediaPolicy>;
+  /** Always true: Driver personal/ID photo in Add New Driver is unconditionally exempt. */
+  exemptDriverPersonalPhotoUpload: boolean;
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface MediaUserOverride {
+  uid: string;
+  fullName: string;
+  role: UserRole;
+  uploadMode: MediaOverrideMode;
+  downloadMode: MediaOverrideMode;
+  note: string;
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface EffectiveMediaPolicy {
+  allowUpload: boolean;
+  allowDownload: boolean;
+  uploadSource: 'user_override' | 'role' | 'global';
+  downloadSource: 'user_override' | 'role' | 'global';
+  exemptDriverPersonalPhotoUpload: true;
+  loadedFromServer: boolean;
+}
+
+export const MEDIA_OVERRIDE_MODE_LABELS: Record<MediaOverrideMode, string> = {
+  inherit: 'افتراضي (وراثة)',
+  allow: 'مسموح',
+  deny: 'ممنوع',
+};
+
+export const MEDIA_UPLOAD_DISABLED_MSG_AR = 'تم إيقاف رفع الصور من قبل المسؤول.';
+export const MEDIA_DOWNLOAD_DISABLED_MSG_AR = 'تم إيقاف تنزيل وحفظ الصور من قبل المسؤول.';
+export const DRIVER_PERSONAL_PHOTO_EXEMPTION_NOTE_AR =
+  'الصورة الشخصية في نموذج إضافة سائق جديد مستثناة دائماً من قيود إيقاف رفع الصور.';
 
 export type OfflineQueueOperationType =
   | 'create_profile'
@@ -254,6 +320,46 @@ export const DRIVER_DOC_TYPE_LABELS: Record<DriverDocumentType, string> = {
   driver_license: 'رخصة قيادة',
 };
 
+export type DriverAddedByRole = 'supervisor' | 'admin';
+
+export type DriverSubscriptionStatus =
+  | 'trial'
+  | 'active'
+  | 'reminder_due'
+  | 'expired'
+  | 'suspended';
+
+export const DRIVER_SUBSCRIPTION_LABELS: Record<DriverSubscriptionStatus, string> = {
+  trial: 'فترة تجريبية',
+  active: 'رسمي نشط',
+  reminder_due: 'مستحق خلال 3 أيام',
+  expired: 'منتهي بانتظار التجديد',
+  suspended: 'موقوف مؤقتاً',
+};
+
+export type SubscriptionPaymentType = 'official_activation' | 'renewal' | 'adjustment';
+
+export interface SubscriptionPaymentRecord {
+  id: string;
+  driverId: string;
+  driverUid: string;
+  driverName: string;
+  driverCode: string;
+  addedByUid: string;
+  paymentType: SubscriptionPaymentType;
+  amount: number;
+  currency: string;
+  billingCycleDays: number;
+  periodStartAt: string;
+  periodEndAt: string;
+  note: string;
+  recordedByUid: string;
+  recordedByName: string;
+  recordedByRole: 'admin' | 'supervisor';
+  paidAt?: unknown;
+  createdAt?: unknown;
+}
+
 export interface DriverRecord {
   id: string;
   uid: string;
@@ -274,6 +380,10 @@ export interface DriverRecord {
   routeSummary: string;
   approvalStatus: DriverApprovalStatus;
   availabilityStatus: DriverAvailabilityStatus;
+  is24Hours?: boolean;
+  availabilityMode?: '24h' | 'custom';
+  availableFrom?: string;
+  availableTo?: string;
   adminReviewNote: string;
   approvedBy: string;
   approvedAt: string;
@@ -282,6 +392,39 @@ export interface DriverRecord {
   tripsCount: number;
   isActive: boolean;
   vehiclePhotoData?: string;
+  vehiclePhotoKey?: string;
+  defaultPrice?: number;
+  priceUpdatedAt?: string;
+  priceUpdatedBy?: string;
+  priceUpdatedByName?: string;
+  addedByUid?: string;
+  addedByName?: string;
+  addedByPhone?: string;
+  addedByRole?: DriverAddedByRole;
+  addedAt?: unknown;
+  // Monthly Subscription & Billing Lifecycle
+  subscriptionStatus?: DriverSubscriptionStatus;
+  isVisibleOnMap?: boolean;
+  bookingEnabled?: boolean;
+  trialStartAt?: string;
+  trialEndAt?: string;
+  monthlyFeeAmount?: number;
+  currency?: string;
+  billingCycleDays?: number;
+  currentPeriodStartAt?: string;
+  currentPeriodEndAt?: string;
+  nextDueAt?: string;
+  reminderDaysBefore?: number;
+  reminderSentAt?: string;
+  lastPaidAt?: string;
+  lastPaidAmount?: number;
+  lastPaidByUid?: string;
+  lastPaidByRole?: DriverAddedByRole;
+  convertedToOfficialAt?: string;
+  convertedByUid?: string;
+  suspendedAt?: string;
+  suspendedByUid?: string;
+  suspensionReason?: string;
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -299,6 +442,8 @@ export interface DriverDocumentRecord {
   licenseNumber: string;
   idCardFrontData: string;
   vehiclePhotoData: string;
+  idCardFrontKey?: string;
+  vehiclePhotoKey?: string;
   ocrExtractedJson: string;
   ocrConfidence: 'high' | 'medium' | 'low' | 'manual';
   createdAt?: unknown;
@@ -643,6 +788,16 @@ export interface ConversationRecord {
   updatedAt?: unknown;
 }
 
+export interface ChatMessageAttachment {
+  id: string;
+  kind: 'image' | 'audio';
+  mediaDataUrl: string;
+  mediaKey?: string;
+  storageProvider?: 'firestore' | 'r2' | 'b2';
+  mediaMimeType: string;
+  audioDurationSec?: number;
+}
+
 export interface ChatMessageRecord {
   id: string;
   conversationId: string;
@@ -652,8 +807,11 @@ export interface ChatMessageRecord {
   type: ChatMessageType;
   body: string;
   mediaDataUrl: string;
+  mediaKey?: string;
+  storageProvider?: 'firestore' | 'r2' | 'b2';
   mediaMimeType: string;
   audioDurationSec: number;
+  attachments?: ChatMessageAttachment[];
   status: ChatMessageStatus;
   deliveredAt: string;
   readAt: string;

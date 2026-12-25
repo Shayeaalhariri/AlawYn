@@ -7,6 +7,15 @@ interface AuditLogsPanelProps {
   isOnline: boolean;
 }
 
+const ACTION_TYPE_LABELS: Record<string, string> = {
+  media_policy_updated: 'تعديل سياسة رفع/تنزيل الصور',
+  media_user_override_updated: 'تحديث استثناء صور لمستخدم',
+  media_user_override_deleted: 'حذف استثناء صور لمستخدم',
+  driver_default_price_updated: 'تحديث السعر الافتراضي للباص',
+  chat_message_deleted: 'حذف رسالة محادثة',
+  chat_attachment_deleted: 'حذف مرفق من رسالة محادثة',
+};
+
 export const AuditLogsPanel: React.FC<AuditLogsPanelProps> = ({ isOnline }) => {
   const [logs, setLogs] = useState<(AuditLogEntry & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,8 +97,15 @@ export const AuditLogsPanel: React.FC<AuditLogsPanelProps> = ({ isOnline }) => {
                         {ROLE_LABELS[log.actorRole] || log.actorRole}
                       </div>
                     </td>
-                    <td className="py-3 px-4 font-mono-tabular font-semibold text-teal-800 dark:text-teal-300">
-                      {log.actionType}
+                    <td className="py-3 px-4">
+                      <div className="font-mono-tabular font-semibold text-teal-800 dark:text-teal-300">
+                        {log.actionType}
+                      </div>
+                      {ACTION_TYPE_LABELS[log.actionType] && (
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                          {ACTION_TYPE_LABELS[log.actionType]}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 font-mono-tabular text-slate-600 dark:text-slate-400">
                       {log.targetType} / {log.targetId.slice(0, 12)}

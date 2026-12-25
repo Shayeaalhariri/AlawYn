@@ -20,6 +20,13 @@ import { fetchAllSchedulesForStaff } from './scheduleService';
 import { fetchAllTripRequestsForStaff, fetchAllTripsForStaff } from './tripService';
 import { fetchAllUsers } from './userService';
 
+export interface AnalyticsQueryWarning {
+  collection: string;
+  fn: string;
+  code: string;
+  message: string;
+}
+
 export interface PlatformAnalyticsDataset {
   users: UserProfile[];
   drivers: DriverRecord[];
@@ -29,22 +36,78 @@ export interface PlatformAnalyticsDataset {
   ratings: TripRatingRecord[];
   complaints: ComplaintRecord[];
   areas: AdenArea[];
+  warnings?: AnalyticsQueryWarning[];
   loadedAt: string;
 }
 
 export async function loadPlatformAnalyticsDataset(options: {
   canReadUsers: boolean;
+  viewerRole?: 'super_admin' | 'moderator' | 'driver' | 'passenger';
+  viewerUid?: string;
 }): Promise<PlatformAnalyticsDataset> {
+  const warnings: AnalyticsQueryWarning[] = [];
+
+  const runIsolated = async <T,>(
+    collectionName: string,
+    fnName: string,
+    task: () => Promise<T>,
+    fallback: T
+  ): Promise<T> => {
+    try {
+      return await task();
+    } catch (error) {
+      const code = (error as { code?: string })?.code || 'unknown';
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[loadPlatformAnalyticsDataset] ${fnName} failed`, {
+        fn: fnName,
+        collection: collectionName,
+        viewerRole: options.viewerRole ?? null,
+        viewerUid: options.viewerUid ?? null,
+        code,
+        message,
+      });
+      warnings.push({ collection: collectionName, fn: fnName, code, message });
+      return fallback;
+    }
+  };
+
   const [users, drivers, trips, tripRequests, schedules, ratings, complaints, areas] =
     await Promise.all([
-      options.canReadUsers ? fetchAllUsers().catch(() => []) : Promise.resolve([]),
-      fetchDrivers(true).catch(() => []),
-      fetchAllTripsForStaff().catch(() => []),
-      fetchAllTripRequestsForStaff().catch(() => []),
-      fetchAllSchedulesForStaff().catch(() => []),
-      fetchAllRatingsForStaff().catch(() => []),
-      fetchAllComplaintsForStaff().catch(() => []),
-      fetchAreas().catch(() => []),
+      options.canReadUsers
+        ? runIsolated('users', 'fetchAllUsers', () => fetchAllUsers(), [] as UserProfile[])
+        : Promise.resolve([] as UserProfile[]),
+      runIsolated(
+        'drivers',
+        'fetchDrivers',
+        () => fetchDrivers(true, { role: options.viewerRole, currentUid: options.viewerUid }),
+        [] as DriverRecord[]
+      ),
+      runIsolated('trips', 'fetchAllTripsForStaff', () => fetchAllTripsForStaff(), [] as TripRecord[]),
+      runIsolated(
+        'trip_requests',
+        'fetchAllTripRequestsForStaff',
+        () => fetchAllTripRequestsForStaff(),
+        [] as TripRequestRecord[]
+      ),
+      runIsolated(
+        'trip_schedules',
+        'fetchAllSchedulesForStaff',
+        () => fetchAllSchedulesForStaff(),
+        [] as TripScheduleRecord[]
+      ),
+      runIsolated(
+        'ratings',
+        'fetchAllRatingsForStaff',
+        () => fetchAllRatingsForStaff(),
+        [] as TripRatingRecord[]
+      ),
+      runIsolated(
+        'complaints',
+        'fetchAllComplaintsForStaff',
+        () => fetchAllComplaintsForStaff(),
+        [] as ComplaintRecord[]
+      ),
+      runIsolated('areas', 'fetchAreas', () => fetchAreas(), [] as AdenArea[]),
     ]);
 
   return {
@@ -56,6 +119,7 @@ export async function loadPlatformAnalyticsDataset(options: {
     ratings,
     complaints,
     areas,
+    warnings,
     loadedAt: new Date().toISOString(),
   };
 }

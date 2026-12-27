@@ -6,7 +6,11 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const rawBase = process.env.VITE_BASE_PATH || '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -14,7 +18,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'على وين | Ala Wayn',
           short_name: 'على وين',
           description: 'منصة ذكية للنقل والمواصلات داخل مدينة عدن لربط الركاب بسائقي الباصات والمركبات.',
@@ -25,8 +29,8 @@ export default defineConfig(() => {
           orientation: 'any',
           dir: 'rtl',
           lang: 'ar',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           prefer_related_applications: false,
           categories: ['navigation', 'travel', 'utilities'],
           shortcuts: [
@@ -34,32 +38,32 @@ export default defineConfig(() => {
               name: 'خريطة عدن',
               short_name: 'الخريطة',
               description: 'فتح خريطة عدن وتحديد المسار مباشرة',
-              url: '/?section=map',
-              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+              url: `${base}?section=map`,
+              icons: [{ src: `${base}pwa-192x192.png`, sizes: '192x192' }],
             },
             {
               name: 'حسابي',
               short_name: 'حسابي',
               description: 'إدارة الملف الشخصي والمزامنة',
-              url: '/?section=profile',
-              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+              url: `${base}?section=profile`,
+              icons: [{ src: `${base}pwa-192x192.png`, sizes: '192x192' }],
             },
           ],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${base}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${base}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${base}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

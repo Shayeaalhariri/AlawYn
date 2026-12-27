@@ -115,14 +115,16 @@ export async function showLocalWebNotification(title: string, body: string): Pro
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
+  const iconUrl = `${import.meta.env.BASE_URL}pwa-192x192.png`;
+
   if ('serviceWorker' in navigator) {
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: iconUrl,
+          badge: iconUrl,
           dir: 'rtl',
           lang: 'ar',
         });
@@ -136,7 +138,7 @@ export async function showLocalWebNotification(title: string, body: string): Pro
   try {
     new Notification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: iconUrl,
       dir: 'rtl',
       lang: 'ar',
     });

@@ -122,11 +122,45 @@ interface AlaWaynDB extends DBSchema {
 const DB_NAME = 'alawayn-offline-db';
 const DB_VERSION = 8;
 
+const DB_OPEN_TIMEOUT_MS = 3500;
+
 let dbPromise: Promise<IDBPDatabase<AlaWaynDB>> | null = null;
+
+function isDbDebugEnabled(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.location.search.includes('debug=1')) return true;
+    return window.localStorage.getItem('alawayn_debug') === '1';
+  } catch {
+    return false;
+  }
+}
 
 function getOfflineDb() {
   if (!dbPromise) {
-    dbPromise = openDB<AlaWaynDB>(DB_NAME, DB_VERSION, {
+    let settled = false;
+    let timerId: number | undefined;
+
+    const openTask = openDB<AlaWaynDB>(DB_NAME, DB_VERSION, {
+      blocked() {
+        if (isDbDebugEnabled()) {
+          console.warn('[offlineDb] openDB blocked by another tab/connection');
+        }
+      },
+      blocking() {
+        if (isDbDebugEnabled()) {
+          console.warn('[offlineDb] closing stale connection for version upgrade');
+        }
+        const current = dbPromise;
+        dbPromise = null;
+        current?.then((d) => d.close()).catch(() => {});
+      },
+      terminated() {
+        if (isDbDebugEnabled()) {
+          console.warn('[offlineDb] connection terminated unexpectedly');
+        }
+        dbPromise = null;
+      },
       upgrade(database) {
         if (!database.objectStoreNames.contains('session')) {
           database.createObjectStore('session', { keyPath: 'key' });
@@ -196,6 +230,36 @@ function getOfflineDb() {
         }
       },
     });
+
+    const timeoutTask = new Promise<never>((_, reject) => {
+      if (typeof window === 'undefined') return;
+      timerId = window.setTimeout(() => {
+        if (!settled) {
+          reject(new Error('IndexedDB open timeout'));
+        }
+      }, DB_OPEN_TIMEOUT_MS);
+    });
+
+    dbPromise = Promise.race([openTask, timeoutTask]).then(
+      (database) => {
+        settled = true;
+        if (timerId !== undefined && typeof window !== 'undefined') {
+          window.clearTimeout(timerId);
+        }
+        return database;
+      },
+      (err) => {
+        settled = true;
+        if (timerId !== undefined && typeof window !== 'undefined') {
+          window.clearTimeout(timerId);
+        }
+        dbPromise = null;
+        if (isDbDebugEnabled()) {
+          console.warn('[offlineDb] openDB failed or restricted', err);
+        }
+        throw err;
+      }
+    );
   }
   return dbPromise;
 }
@@ -277,8 +341,12 @@ export async function cachePolicy(policy: PolicyDocument): Promise<void> {
 }
 
 export async function getCachedPolicy(id: string): Promise<PolicyDocument | null> {
-  const db = await getOfflineDb();
-  return (await db.get('policies', id)) ?? null;
+  try {
+    const db = await getOfflineDb();
+    return (await db.get('policies', id)) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function cacheUsersList(users: UserProfile[]): Promise<void> {
@@ -348,9 +416,13 @@ export async function enqueueOfflineOperation(
 }
 
 export async function getPendingOperations(): Promise<OfflineQueueItem[]> {
-  const db = await getOfflineDb();
-  const all = await db.getAll('syncQueue');
-  return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  try {
+    const db = await getOfflineDb();
+    const all = await db.getAll('syncQueue');
+    return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch {
+    return [];
+  }
 }
 
 export async function removePendingOperation(id: string): Promise<void> {
@@ -387,9 +459,13 @@ export async function setLastSyncTime(iso: string): Promise<void> {
 }
 
 export async function getLastSyncTime(): Promise<string | null> {
-  const db = await getOfflineDb();
-  const item = await db.get('meta', 'lastSyncAt');
-  return item?.value ?? null;
+  try {
+    const db = await getOfflineDb();
+    const item = await db.get('meta', 'lastSyncAt');
+    return item?.value ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export interface OfflineMapPackMeta {
@@ -406,10 +482,10 @@ export async function saveOfflineMapMeta(meta: OfflineMapPackMeta): Promise<void
 }
 
 export async function getOfflineMapMeta(): Promise<OfflineMapPackMeta | null> {
-  const db = await getOfflineDb();
-  const item = await db.get('meta', 'offlineMapPack');
-  if (!item?.value) return null;
   try {
+    const db = await getOfflineDb();
+    const item = await db.get('meta', 'offlineMapPack');
+    if (!item?.value) return null;
     return JSON.parse(item.value) as OfflineMapPackMeta;
   } catch {
     return null;

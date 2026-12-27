@@ -96,11 +96,75 @@ import type {
   UserProfile,
 } from './types';
 
+const STARTUP_TIMEOUT_MS = 5000;
+const STARTUP_ACTIONS_DELAY_MS = 2800;
+
+function isStartupDebugEnabled(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.location.search.includes('debug=1')) return true;
+    return window.localStorage.getItem('alawayn_debug') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function logStartupDebug(message: string, detail?: unknown): void {
+  if (!isStartupDebugEnabled()) return;
+  console.warn(`[Startup] ${message}`, detail ?? '');
+}
+
+function withStartupTimeout<T>(promise: Promise<T>, ms: number, fallback: T, label: string): Promise<T> {
+  let timerId: number | undefined;
+  return Promise.race([
+    promise.finally(() => {
+      if (timerId !== undefined && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+      }
+    }),
+    new Promise<T>((resolve) => {
+      timerId = window.setTimeout(() => {
+        logStartupDebug(`timeout (${ms}ms): ${label}`);
+        resolve(fallback);
+      }, ms);
+    }),
+  ]);
+}
+
+async function resetAppCacheAndReload(): Promise<void> {
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    }
+  } catch (err) {
+    logStartupDebug('unregister serviceWorker failed', err);
+  }
+  try {
+    if ('caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+    }
+  } catch (err) {
+    logStartupDebug('clear Cache API failed', err);
+  }
+  try {
+    window.sessionStorage.removeItem('alawayn_sw_reloaded_v1');
+  } catch {
+    // ignore restricted storage
+  }
+  window.location.reload();
+}
+
 function AppContent() {
   const isOnline = useOnlineStatus();
   const { theme, toggleTheme } = useTheme();
 
   const [authReady, setAuthReady] = useState(false);
+  const [bootRetryKey, setBootRetryKey] = useState(0);
+  const [showBootRecovery, setShowBootRecovery] = useState(false);
+  const [bootResetting, setBootResetting] = useState(false);
+  const [bootStatusLine, setBootStatusLine] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [moderatorRecord, setModeratorRecord] = useState<ModeratorRecord | null>(null);
@@ -194,49 +258,109 @@ function AppContent() {
   }, []);
 
   const refreshSyncMetrics = useCallback(async () => {
-    const [pending, last, pack] = await Promise.all([
-      getPendingOperations(),
-      getLastSyncTime(),
-      getAdenOfflinePackStatus(),
-    ]);
-    setPendingCount(pending.length);
-    setLastSyncAt(last);
-    setOfflinePackMeta(pack);
+    try {
+      const [pending, last, pack] = await Promise.all([
+        withStartupTimeout(getPendingOperations().catch(() => []), 3000, [], 'getPendingOperations'),
+        withStartupTimeout(getLastSyncTime().catch(() => null), 3000, null, 'getLastSyncTime'),
+        withStartupTimeout(getAdenOfflinePackStatus().catch(() => null), 3000, null, 'getAdenOfflinePackStatus'),
+      ]);
+      setPendingCount(pending.length);
+      setLastSyncAt(last);
+      setOfflinePackMeta(pack);
+    } catch (err) {
+      logStartupDebug('refreshSyncMetrics failed', err);
+    }
   }, []);
 
-  // Test Firestore connection and restore offline session info on boot
+  // Test Firestore connection and restore offline session info on boot (never block forever)
   useEffect(() => {
+    let active = true;
     try {
       localStorage.removeItem('alawayn_user_session');
     } catch {
-      // ignore
+      // ignore restricted storage
     }
-    captureDriverReferralFromUrl();
-    testConnection();
-    getOfflineSession().then((saved) => {
-      setOfflineSavedSession(saved);
-      if (saved?.profile) {
-        setProfile(saved.profile);
-        setModeratorRecord(saved.moderator ?? null);
-        setUsingOfflineBypass(true);
-        setAuthReady(true);
-        refreshAreas();
-        fetchPolicy('usage_policy').then(setPolicy).catch(() => {});
-        fetchAppSettings().then(setAppSettings).catch(() => {});
-        fetchMyDriverApplication(saved.profile.uid)
-          .then(setMyDriverRecord)
-          .catch(() => {});
-      }
-    });
-    refreshSyncMetrics();
+    try {
+      captureDriverReferralFromUrl();
+    } catch (err) {
+      logStartupDebug('captureDriverReferralFromUrl skipped', err);
+    }
+    try {
+      testConnection();
+    } catch (err) {
+      logStartupDebug('testConnection skipped', err);
+    }
+
+    withStartupTimeout(getOfflineSession().catch(() => null), 3500, null, 'boot:getOfflineSession')
+      .then((saved) => {
+        if (!active) return;
+        setOfflineSavedSession(saved);
+        if (saved?.profile) {
+          setProfile(saved.profile);
+          setModeratorRecord(saved.moderator ?? null);
+          setUsingOfflineBypass(true);
+          setAuthReady(true);
+          refreshAreas().catch(() => {});
+          withStartupTimeout(fetchPolicy('usage_policy').catch(() => DEFAULT_USAGE_POLICY), 4000, DEFAULT_USAGE_POLICY, 'boot:fetchPolicy')
+            .then((p) => active && setPolicy(p))
+            .catch(() => {});
+          withStartupTimeout(fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS), 4000, DEFAULT_APP_SETTINGS, 'boot:fetchAppSettings')
+            .then((s) => active && setAppSettings(s))
+            .catch(() => {});
+          withStartupTimeout(fetchMyDriverApplication(saved.profile.uid).catch(() => null), 4000, null, 'boot:fetchMyDriverApplication')
+            .then((d) => active && setMyDriverRecord(d))
+            .catch(() => {});
+        }
+      })
+      .catch((err) => logStartupDebug('boot offline restore failed', err));
+
+    void refreshSyncMetrics();
     const handleQueueChanged = () => {
-      refreshSyncMetrics();
+      void refreshSyncMetrics();
     };
     window.addEventListener('alawayn:queue-changed', handleQueueChanged);
     return () => {
+      active = false;
       window.removeEventListener('alawayn:queue-changed', handleQueueChanged);
     };
-  }, [refreshSyncMetrics, refreshAreas]);
+  }, [refreshSyncMetrics, refreshAreas, bootRetryKey]);
+
+  // Strict startup watchdog: never allow the splash screen to hang indefinitely
+  useEffect(() => {
+    if (authReady && !(loadingProfile && !phoneRegistrationPending)) {
+      setShowBootRecovery(false);
+      setBootStatusLine(null);
+      return;
+    }
+
+    setBootStatusLine(!navigator.onLine ? 'لا يوجد اتصال بالإنترنت — جاري التشغيل من الذاكرة المحلية...' : null);
+
+    const actionsTimer = window.setTimeout(() => {
+      setShowBootRecovery(true);
+      setBootStatusLine(
+        !navigator.onLine
+          ? 'وضع عدم الاتصال نشط — جاري فتح الجلسة المحفوظة...'
+          : 'الاتصال بطيء — يمكنك إعادة المحاولة أو انتظار التبديل للوضع المحلي.'
+      );
+    }, STARTUP_ACTIONS_DELAY_MS);
+
+    const hardTimeoutTimer = window.setTimeout(() => {
+      logStartupDebug('hard startup timeout triggered — resolving splash screen');
+      setShowBootRecovery(true);
+      setAuthReady(true);
+      setLoadingProfile(false);
+      setBootStatusLine(
+        !navigator.onLine
+          ? 'تم التبديل تلقائياً لوضع عدم الاتصال.'
+          : 'تأخرت الاستجابة — تم إيقاف الانتظار.'
+      );
+    }, STARTUP_TIMEOUT_MS);
+
+    return () => {
+      window.clearTimeout(actionsTimer);
+      window.clearTimeout(hardTimeoutTimer);
+    };
+  }, [authReady, loadingProfile, phoneRegistrationPending, bootRetryKey]);
 
   // Keep official pricing matrix synchronized
   useEffect(() => {
@@ -470,13 +594,18 @@ function AppContent() {
       setAuthReady(true);
 
       if (!user) {
-        const saved = await getOfflineSession();
+        const saved = await withStartupTimeout(
+          getOfflineSession().catch(() => null),
+          3500,
+          null,
+          'auth:getOfflineSession(no-user)'
+        );
         if (saved?.profile) {
           setOfflineSavedSession(saved);
           setProfile(saved.profile);
           setModeratorRecord(saved.moderator ?? null);
           setUsingOfflineBypass(true);
-          refreshAreas();
+          refreshAreas().catch(() => {});
           return;
         }
         setProfile(null);
@@ -488,14 +617,24 @@ function AppContent() {
       setUsingOfflineBypass(false);
       setLoadingProfile(true);
       try {
-        const saved = await getOfflineSession();
+        const saved = await withStartupTimeout(
+          getOfflineSession().catch(() => null),
+          3500,
+          null,
+          'auth:getOfflineSession'
+        );
         if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
         if (!navigator.onLine) {
           if (saved?.profile && saved.profile.uid === user.uid) {
             setProfile(saved.profile);
             setModeratorRecord(saved.moderator ?? null);
           } else {
-            const cachedUser = await fetchUserProfile(user.uid).catch(() => null);
+            const cachedUser = await withStartupTimeout(
+              fetchUserProfile(user.uid).catch(() => null),
+              3500,
+              null,
+              'offline:fetchUserProfile'
+            );
             if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
             if (cachedUser) {
               setProfile(cachedUser);
@@ -505,35 +644,40 @@ function AppContent() {
             }
           }
           const [cachedPolicy, cachedSettings, cachedDriver] = await Promise.all([
-            fetchPolicy('usage_policy'),
-            fetchAppSettings(),
-            fetchMyDriverApplication(user.uid).catch(() => null),
+            withStartupTimeout(fetchPolicy('usage_policy').catch(() => DEFAULT_USAGE_POLICY), 3500, DEFAULT_USAGE_POLICY, 'offline:fetchPolicy'),
+            withStartupTimeout(fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS), 3500, DEFAULT_APP_SETTINGS, 'offline:fetchAppSettings'),
+            withStartupTimeout(fetchMyDriverApplication(user.uid).catch(() => null), 3500, null, 'offline:fetchMyDriverApplication'),
           ]);
           if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
           setPolicy(cachedPolicy);
           setAppSettings(cachedSettings);
           setMyDriverRecord(cachedDriver);
-          await refreshAreas();
+          await withStartupTimeout(refreshAreas().catch(() => {}), 3500, undefined, 'offline:refreshAreas');
           return;
         }
 
-        // Process any queued offline actions first
-        await processPendingSyncQueue(user.uid).catch(() => ({ syncedCount: 0, failedCount: 0 }));
+        // Process any queued offline actions without blocking startup forever
+        await withStartupTimeout(
+          processPendingSyncQueue(user.uid).catch(() => ({ syncedCount: 0, failedCount: 0 })),
+          3500,
+          { syncedCount: 0, failedCount: 0 },
+          'auth:processPendingSyncQueue'
+        );
         if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
         const [fetchedUserDoc, activePolicy, activeSettings, loadedAreas, loadedPlaces, myDriver] =
           await Promise.all([
-            fetchUserProfile(user.uid).catch(() => null),
-            fetchPolicy('usage_policy'),
-            fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-            fetchAreas(),
-            fetchAreaPlaces(),
-            fetchMyDriverApplication(user.uid).catch(() => null),
+            withStartupTimeout(fetchUserProfile(user.uid).catch(() => null), STARTUP_TIMEOUT_MS, null, 'auth:fetchUserProfile'),
+            withStartupTimeout(fetchPolicy('usage_policy').catch(() => DEFAULT_USAGE_POLICY), STARTUP_TIMEOUT_MS, DEFAULT_USAGE_POLICY, 'auth:fetchPolicy'),
+            withStartupTimeout(fetchAppSettings().catch(() => DEFAULT_APP_SETTINGS), STARTUP_TIMEOUT_MS, DEFAULT_APP_SETTINGS, 'auth:fetchAppSettings'),
+            withStartupTimeout(fetchAreas().catch(() => []), STARTUP_TIMEOUT_MS, [], 'auth:fetchAreas'),
+            withStartupTimeout(fetchAreaPlaces().catch(() => []), STARTUP_TIMEOUT_MS, [], 'auth:fetchAreaPlaces'),
+            withStartupTimeout(fetchMyDriverApplication(user.uid).catch(() => null), STARTUP_TIMEOUT_MS, null, 'auth:fetchMyDriverApplication'),
           ]);
         if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
 
         let userDoc = fetchedUserDoc;
         if (!userDoc) {
-          const latestSaved = await getOfflineSession();
+          const latestSaved = saved ?? (await withStartupTimeout(getOfflineSession().catch(() => null), 2500, null, 'auth:fallbackOfflineSession'));
           if (latestSaved?.profile && latestSaved.profile.uid === user.uid) {
             userDoc = latestSaved.profile;
           }
@@ -551,15 +695,15 @@ function AppContent() {
           void ensurePhoneRegistryForExistingUser(userDoc);
           let modDoc: ModeratorRecord | null = null;
           if (userDoc.role === 'moderator') {
-            modDoc = await fetchModeratorRecord(user.uid).catch((err) => {
-              console.warn('[App] fetchModeratorRecord failed', {
-                fn: 'fetchModeratorRecord',
-                collection: `moderators/${user.uid}`,
-                code: (err as { code?: string })?.code || 'unknown',
-                message: err instanceof Error ? err.message : String(err),
-              });
-              return null;
-            });
+            modDoc = await withStartupTimeout(
+              fetchModeratorRecord(user.uid).catch((err) => {
+                logStartupDebug('fetchModeratorRecord failed', err);
+                return null;
+              }),
+              4000,
+              null,
+              'auth:fetchModeratorRecord'
+            );
           }
           if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
           setModeratorRecord(modDoc);
@@ -568,18 +712,22 @@ function AppContent() {
             moderator: modDoc,
             savedAt: new Date().toISOString(),
           });
-          await saveOfflineSession(userDoc, modDoc);
+          await withStartupTimeout(saveOfflineSession(userDoc, modDoc).catch(() => {}), 2500, undefined, 'auth:saveOfflineSession');
         }
       } catch (err) {
-        console.warn('Error hydrating authenticated session:', err);
+        logStartupDebug('Error hydrating authenticated session', err);
       } finally {
         setLoadingProfile(false);
-        await refreshSyncMetrics();
+        void refreshSyncMetrics();
       }
+    }, (err) => {
+      logStartupDebug('onAuthStateChanged error', err);
+      setAuthReady(true);
+      setLoadingProfile(false);
     });
 
     return unsubscribe;
-  }, [refreshSyncMetrics, refreshAreas]);
+  }, [refreshSyncMetrics, refreshAreas, bootRetryKey]);
 
   // Auto-sync when connectivity returns
   const handleManualSync = useCallback(async () => {
@@ -725,11 +873,43 @@ function AppContent() {
 
   if (!authReady || (loadingProfile && !phoneRegistrationPending)) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6 text-center">
         <Loader2 className="h-8 w-8 animate-spin text-teal-800 dark:text-teal-400" />
         <p className="text-sm font-semibold text-slate-600 dark:text-slate-400">
           جاري تهيئة تطبيق على وين...
         </p>
+        {bootStatusLine && (
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
+            {bootStatusLine}
+          </p>
+        )}
+        {showBootRecovery && (
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={bootResetting}
+              onClick={() => {
+                setShowBootRecovery(false);
+                setBootStatusLine(null);
+                setBootRetryKey((k) => k + 1);
+              }}
+              className="rounded-lg bg-teal-800 hover:bg-teal-900 dark:bg-teal-700 dark:hover:bg-teal-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+            >
+              إعادة المحاولة
+            </button>
+            <button
+              type="button"
+              disabled={bootResetting}
+              onClick={() => {
+                setBootResetting(true);
+                void resetAppCacheAndReload();
+              }}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+            >
+              {bootResetting ? 'جاري المسح...' : 'مسح الكاش وإعادة التشغيل'}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
